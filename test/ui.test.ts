@@ -210,6 +210,52 @@ describe("spinner", () => {
 		expect(joined).not.toContain(`${ESC}[2J`);
 		expect(joined).not.toContain("\n");
 	});
+
+	test("restores the cursor and exits when interrupted mid-spin", () => {
+		const chunks: string[] = [];
+		const listeners = new Map<string, () => void>();
+		const exits: number[] = [];
+		const ui = uiWith({ TERM: "xterm-256color" });
+		const spinner = ui.createSpinner({
+			label: "thinking",
+			intervalMs: 10_000,
+			write: (chunk) => {
+				chunks.push(chunk);
+			},
+			runtime: {
+				on: (signal, listener) => listeners.set(signal, listener),
+				off: (signal) => listeners.delete(signal),
+				exit: (code) => exits.push(code),
+			},
+		});
+		spinner.start();
+		expect(listeners.has("SIGINT")).toBe(true);
+
+		listeners.get("SIGINT")?.();
+
+		expect(chunks[chunks.length - 1]).toBe(`\r${ESC}[K${ESC}[?25h`);
+		expect(exits).toEqual([130]);
+		expect(spinner.active).toBe(false);
+		expect(listeners.size).toBe(0);
+	});
+
+	test("drops signal listeners once the spinner stops", () => {
+		const listeners = new Map<string, () => void>();
+		const ui = uiWith({ TERM: "xterm-256color" });
+		const spinner = ui.createSpinner({
+			intervalMs: 10_000,
+			write: () => {},
+			runtime: {
+				on: (signal, listener) => listeners.set(signal, listener),
+				off: (signal) => listeners.delete(signal),
+				exit: () => {},
+			},
+		});
+		spinner.start();
+		expect(listeners.size).toBe(3);
+		spinner.stop();
+		expect(listeners.size).toBe(0);
+	});
 });
 
 describe("width and truncation", () => {

@@ -41,11 +41,20 @@ export type StepBlock = {
 	lines: number;
 };
 
+export type SpinnerSignal = "SIGINT" | "SIGTERM" | "SIGHUP";
+
+export type SpinnerRuntime = {
+	on: (signal: SpinnerSignal, listener: () => void) => unknown;
+	off: (signal: SpinnerSignal, listener: () => void) => unknown;
+	exit: (code: number) => unknown;
+};
+
 export type SpinnerOptions = {
 	label?: string;
 	write?: (chunk: string) => void;
 	intervalMs?: number;
 	enabled?: boolean;
+	runtime?: SpinnerRuntime;
 };
 
 export type Spinner = {
@@ -352,6 +361,26 @@ function defaultWrite(chunk: string): void {
 	process.stderr.write(chunk);
 }
 
+const SPINNER_SIGNALS: readonly SpinnerSignal[] = [
+	"SIGINT",
+	"SIGTERM",
+	"SIGHUP",
+];
+
+const EXIT_CODES: Record<SpinnerSignal, number> = {
+	SIGINT: 130,
+	SIGTERM: 143,
+	SIGHUP: 129,
+};
+
+function defaultRuntime(): SpinnerRuntime {
+	return {
+		on: (signal, listener) => process.on(signal, listener),
+		off: (signal, listener) => process.off(signal, listener),
+		exit: (code) => process.exit(code),
+	};
+}
+
 function buildSpinner(
 	capabilities: Capabilities,
 	frames: readonly string[],
@@ -366,6 +395,8 @@ function buildSpinner(
 	let frame = 0;
 	let hidden = false;
 	let onExit: (() => void) | null = null;
+	let onSignal: Array<[SpinnerSignal, () => void]> = [];
+	const runtime = options.runtime ?? defaultRuntime();
 
 	const render = (): void => {
 		const glyph = frames[frame % frames.length] ?? "";
@@ -395,6 +426,14 @@ function buildSpinner(
 				restore();
 			};
 			process.on("exit", onExit);
+			onSignal = SPINNER_SIGNALS.map((signal) => {
+				const listener = () => {
+					api.stop();
+					runtime.exit(EXIT_CODES[signal]);
+				};
+				runtime.on(signal, listener);
+				return [signal, listener] as [SpinnerSignal, () => void];
+			});
 			render();
 			timer = setInterval(render, intervalMs);
 			(timer as { unref?: () => void }).unref?.();
@@ -413,6 +452,8 @@ function buildSpinner(
 				process.off("exit", onExit);
 				onExit = null;
 			}
+			for (const [signal, listener] of onSignal) runtime.off(signal, listener);
+			onSignal = [];
 			restore();
 		},
 	};
