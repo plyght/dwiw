@@ -128,7 +128,13 @@ worth reporting.
 SHELLS
 
 fish, bash, and zsh. The `script` command must be available; dwiw uses it
-to give the wrapped shell a real tty.
+to give the wrapped shell a real tty. A window resize is applied to that
+inner tty directly, because `script` does not forward one.
+
+The overlay only starts on an interactive terminal. When stdin or stdout is
+not a tty -- a script, an editor task, Raycast -- dwiw exits without taking
+over so the command you asked for still runs. Set DWIW_DISABLE to skip the
+overlay even on a terminal.
 
 
 PROVIDERS
