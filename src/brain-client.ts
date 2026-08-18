@@ -14,8 +14,11 @@ export type BrainClientOptions = { provider?: string; model?: string };
 // concurrent agent jobs and one-shot proposals share a single long-lived
 // process (no per-request startup cost).
 export function createBrainClient(options: BrainClientOptions = {}): Brain {
+	const compiled = import.meta.url.includes("/$bunfs/");
 	const child = Bun.spawn(
-		["bun", new URL("./brain-rpc.ts", import.meta.url).pathname],
+		compiled
+			? [process.execPath, "brain-rpc"]
+			: [process.execPath, new URL("./brain-rpc.ts", import.meta.url).pathname],
 		{
 			env: {
 				...process.env,

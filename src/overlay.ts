@@ -1,18 +1,115 @@
 import { closeSync, read, writeSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { createBrainClient } from "./brain-client";
-import { loadConfig, needsConfirm } from "./config";
+import { loadConfig, needsConfirm, proposalAction } from "./config";
+import BASH_INTEGRATION from "./integration.bash" with { type: "text" };
+import FISH_INTEGRATION from "./integration.fish" with { type: "text" };
+import ZSH_INTEGRATION from "./integration.zsh" with { type: "text" };
 import { type IpcConn, type IpcRequest, serveIpc } from "./ipc";
-import { AgentJobs } from "./jobs";
 import { buildContext, loadPlugins } from "./plugins";
 import { openPty } from "./pty";
 import { createResolutionTable } from "./resolution";
 import { routeLine } from "./router";
+import {
+	formatError,
+	formatNote,
+	formatReason,
+	formatWarning,
+	stripAnsi,
+} from "./ui";
 
-const INTEGRATION_SOURCE = await Bun.file(
-	new URL("./integration.fish", import.meta.url),
-).text();
+export type ShellName = "fish" | "zsh" | "bash";
+
+export const SUPPORTED_SHELLS: readonly ShellName[] = ["fish", "zsh", "bash"];
+
+export const ASK_TIMEOUT_MS = Number(Bun.env.DWIW_TIMEOUT_MS) || 12000;
+
+const INTEGRATIONS: Record<ShellName, { file: string; source: string }> = {
+	fish: { file: "integration.fish", source: FISH_INTEGRATION },
+	zsh: { file: "integration.zsh", source: ZSH_INTEGRATION },
+	bash: { file: "integration.bash", source: BASH_INTEGRATION },
+};
+
+export function isSupportedShell(shellName: string): shellName is ShellName {
+	return (SUPPORTED_SHELLS as readonly string[]).includes(shellName);
+}
+
+export function integrationFor(shellName: string) {
+	return isSupportedShell(shellName) ? INTEGRATIONS[shellName] : undefined;
+}
+
+export function shQuote(value: string) {
+	return `'${value.split("'").join(`'\\''`)}'`;
+}
+
+export function buildZdotdirFiles(): Record<string, string> {
+	const home = `\${DWIW_REAL_ZDOTDIR:-$HOME}`;
+	const restore = [
+		'if [[ -n "$DWIW_REAL_ZDOTDIR" ]]; then',
+		'\tZDOTDIR="$DWIW_REAL_ZDOTDIR"',
+		"else",
+		"\tunset ZDOTDIR",
+		"fi",
+	].join("\n");
+	const sourceUser = (file: string) =>
+		`[[ -f "${home}/${file}" ]] && source "${home}/${file}"`;
+	return {
+		".zshenv": `${sourceUser(".zshenv")}\ntrue\n`,
+		".zprofile": `${sourceUser(".zprofile")}\ntrue\n`,
+		".zshrc": [
+			'if [[ -n "$ZDOTDIR" && "$HISTFILE" == "$ZDOTDIR"/* ]]; then',
+			`\tHISTFILE="${home}/.zsh_history"`,
+			"fi",
+			sourceUser(".zshrc"),
+			restore,
+			'[[ -n "$DWIW_INTEGRATION" && -f "$DWIW_INTEGRATION" ]] && source "$DWIW_INTEGRATION"',
+			"true",
+			"",
+		].join("\n"),
+	};
+}
+
+export function buildBashRcFile() {
+	return [
+		'if [ -f "$HOME/.bashrc" ]; then',
+		'\t. "$HOME/.bashrc"',
+		"fi",
+		'if [ -n "$DWIW_INTEGRATION" ] && [ -f "$DWIW_INTEGRATION" ]; then',
+		'\t. "$DWIW_INTEGRATION"',
+		"fi",
+		"true",
+		"",
+	].join("\n");
+}
+
+export function buildShellLaunch(
+	shellName: string,
+	platform: string,
+	shell: string,
+	integrationPath: string,
+): { argv: string[]; env: Record<string, string> } {
+	const dir = dirname(integrationPath);
+	let parts = [shell];
+	let env: Record<string, string> = {};
+	if (shellName === "fish") {
+		parts = [shell, "--init-command", `source '${integrationPath}'`];
+	} else if (shellName === "zsh") {
+		parts = [shell];
+		env = {
+			ZDOTDIR: join(dir, "zdotdir"),
+			DWIW_INTEGRATION: integrationPath,
+		};
+	} else if (shellName === "bash") {
+		parts = [shell, "--rcfile", join(dir, "bashrc"), "-i"];
+		env = { DWIW_INTEGRATION: integrationPath };
+	}
+	const argv =
+		platform === "linux"
+			? ["script", "-qfc", parts.map(shQuote).join(" "), "/dev/null"]
+			: ["script", "-q", "/dev/null", ...parts];
+	return { argv, env };
+}
 
 export async function runOverlay() {
 	const shell = Bun.env.SHELL ?? "/bin/sh";
@@ -23,21 +120,31 @@ export async function runOverlay() {
 		);
 		process.exit(1);
 	}
-	if (shellName !== "fish") {
+	if (!isSupportedShell(shellName)) {
 		console.error(
-			`dwiw: only fish is supported right now (your shell is ${shellName}). Starting a plain wrapped shell without AI routing.`,
+			`dwiw: only ${SUPPORTED_SHELLS.join(", ")} are supported right now (your shell is ${shellName}). Starting a plain wrapped shell without AI routing.`,
 		);
 	}
 
 	const dwiwDir = join(Bun.env.HOME ?? ".", ".dwiw");
 	await mkdir(dwiwDir, { recursive: true });
-	const integrationPath = join(dwiwDir, "integration.fish");
-	await writeFile(integrationPath, INTEGRATION_SOURCE);
+	const integration = integrationFor(shellName) ?? INTEGRATIONS.fish;
+	const integrationPath = join(dwiwDir, integration.file);
+	await writeFile(integrationPath, integration.source);
+	if (shellName === "zsh") {
+		const zdotdir = join(dwiwDir, "zdotdir");
+		await mkdir(zdotdir, { recursive: true });
+		for (const [name, body] of Object.entries(buildZdotdirFiles()))
+			await writeFile(join(zdotdir, name), body);
+	}
+	if (shellName === "bash")
+		await writeFile(join(dwiwDir, "bashrc"), buildBashRcFile());
 	const sockPath = join(dwiwDir, `sock-${process.pid}.sock`);
 	try {
 		const { unlinkSync } = await import("node:fs");
 		unlinkSync(sockPath);
 	} catch {}
+	await sweepStaleSockets(dwiwDir);
 
 	const table = await createResolutionTable();
 	const config = await loadConfig();
@@ -46,60 +153,42 @@ export async function runOverlay() {
 		model: config.model,
 	});
 	const plugins = await loadPlugins(config.plugins);
-	const jobs = new AgentJobs();
 	const history: string[] = [];
 	const conversation: { role: "user" | "assistant"; text: string }[] = [];
 	let lastOutput = "";
 	let lastExitCode: number | undefined;
+	let capturingOutput = false;
 
 	// The router and brain live here; the in-shell binding asks over the socket.
 	async function handleAsk(req: { line: string; cwd: string }, conn: IpcConn) {
 		const decision = routeLine(req.line, table, false);
 		const message = decision.kind === "intent" ? decision.line : req.line;
-		const mode = decision.kind === "intent" ? decision.mode : "auto";
 		const context = await buildContext(
-			{ cwd: req.cwd, history, lastOutput, lastExitCode, conversation },
+			{
+				shell: shellName,
+				cwd: req.cwd,
+				history,
+				lastOutput,
+				lastExitCode,
+				conversation,
+			},
 			plugins,
 		);
 		const request = {
 			type: "prompt" as const,
 			message,
 			context,
-			mode,
 		};
 		await Promise.all(
 			plugins.map((plugin) =>
 				plugin.observeShellEvent?.({ type: "command", value: message }),
 			),
 		);
-		if (mode === "agent") {
-			const job = jobs.start(message);
-			conn.send({
-				out: `[dwiw ${job.id}] started — run dwiw fg ${job.id} when ready\n`,
-			});
-			conn.send({ result: { action: "chat" } });
-			conn.close();
-			brain
-				.ask(request, async (event) => {
-					if (event.type === "text") jobs.append(job.id, event.text);
-					if (event.type === "agent_action")
-						jobs.append(
-							job.id,
-							`[${event.label}]${event.detail ? ` ${event.detail}` : ""}\n`,
-						);
-					if (event.type === "proposal") {
-						jobs.propose(job.id, event.command);
-						jobs.append(job.id, `${event.command}\n`);
-					}
-					if (event.type === "error") jobs.finish(job.id, "error");
-					if (event.type === "done") jobs.finish(job.id);
-				})
-				.catch(() => jobs.finish(job.id, "error"));
-			return;
-		}
 		let proposal: string | undefined;
 		let rawProposal: string | undefined;
+		let why: string | undefined;
 		let chatText = "";
+		let failed = false;
 		let settled = false;
 		const startedAt = Date.now();
 		const eventLog: string[] = [];
@@ -116,25 +205,32 @@ export async function runOverlay() {
 			settled = true;
 			clearTimeout(timer);
 			debug(
-				`ask "${message}" mode=${mode} ms=${Date.now() - startedAt} events=[${eventLog.join(",")}] proposal=${JSON.stringify(proposal)} chatLen=${chatText.length}`,
+				`ask "${message}" ms=${Date.now() - startedAt} events=[${eventLog.join(",")}] proposal=${JSON.stringify(proposal)} chatLen=${chatText.length}`,
 			);
 			conversation.push({ role: "user", text: message });
 			if (proposal?.trim()) {
 				conversation.push({ role: "assistant", text: `proposed: ${proposal}` });
 				const guard = needsConfirm(proposal, config);
+				const reason = formatReason(why);
+				if (reason) conn.send({ out: `${reason}\n` });
 				if (guard)
-					conn.send({ out: "⚠ dwiw: review this command before running.\n" });
+					conn.send({
+						out: `${formatWarning("review this command before running")}\n`,
+					});
 				conn.send({
 					result: {
-						action: config.autoRun && !guard ? "run" : "edit",
+						action: proposalAction(proposal, config),
 						command: proposal,
 					},
 				});
 			} else if (chatText.trim()) {
 				conversation.push({ role: "assistant", text: chatText.trim() });
+				if (!chatText.endsWith("\n")) conn.send({ out: "\n" });
 				conn.send({ result: { action: "chat" } });
-			} else {
-				conn.send({ out: "dwiw: no response from the model.\n" });
+			} else if (!failed) {
+				conn.send({
+					out: `${formatNote("nothing came back — try rephrasing, or run 'dwiw login' if this keeps happening")}\n`,
+				});
 				conn.send({ result: { action: "chat" } });
 			}
 			conn.close();
@@ -143,10 +239,10 @@ export async function runOverlay() {
 			if (settled) return;
 			settled = true;
 			debug(`ask "${message}" TIMEOUT events=[${eventLog.join(",")}]`);
-			conn.send({ out: "dwiw: the model took too long; try again.\n" });
+			conn.send({ out: `${formatNote("that took too long; try again")}\n` });
 			conn.send({ result: { action: "chat" } });
 			conn.close();
-		}, 45000);
+		}, ASK_TIMEOUT_MS);
 		try {
 			await brain.ask(request, async (event) => {
 				if (settled) return;
@@ -155,13 +251,14 @@ export async function runOverlay() {
 					chatText += event.text;
 					conn.send({ out: event.text });
 				}
-				if (event.type === "agent_action")
-					conn.send({
-						out: `[${event.label}]${event.detail ? ` ${event.detail}` : ""}\n`,
-					});
-				if (event.type === "proposal") rawProposal = event.command;
-				if (event.type === "error")
-					conn.send({ out: `dwiw error: ${event.message}\n` });
+				if (event.type === "proposal") {
+					rawProposal = event.command;
+					why = event.explanation;
+				}
+				if (event.type === "error") {
+					failed = true;
+					conn.send({ out: `${formatError(event.message)}\n` });
+				}
 			});
 			if (rawProposal) proposal = await applyPostProcess(rawProposal, plugins);
 			finalize();
@@ -169,7 +266,7 @@ export async function runOverlay() {
 			if (!settled) {
 				debug(`ask "${message}" THREW ${String(error)}`);
 				conn.send({
-					out: `dwiw error: ${error instanceof Error ? error.message : String(error)}\n`,
+					out: `${formatError(error instanceof Error ? error.message : String(error))}\n`,
 				});
 				settled = true;
 				clearTimeout(timer);
@@ -193,26 +290,6 @@ export async function runOverlay() {
 			void handleAsk(request, conn);
 			return;
 		}
-		if (request.op === "jobs") {
-			conn.send({
-				jobs: jobs.list().map((job) => ({
-					id: job.id,
-					status: job.status,
-					prompt: job.prompt,
-				})),
-			});
-			conn.close();
-			return;
-		}
-		if (request.op === "fg") {
-			const job = jobs.get(request.id);
-			conn.send(
-				job
-					? { output: job.output, proposal: job.proposal }
-					: { output: "no such dwiw job" },
-			);
-			conn.close();
-		}
 	});
 
 	const { master, slave } = openPty(
@@ -226,20 +303,13 @@ export async function runOverlay() {
 	// Load the integration via fish's --init-command so the Enter binding is
 	// installed *before* the first prompt and without echoing a visible `source`
 	// line. Non-fish shells just get a plain wrapped shell.
-	const initCmd = `source '${integrationPath}'`;
-	const fishInit = shellName === "fish";
-	const argv =
-		process.platform === "linux"
-			? [
-					"script",
-					"-qfc",
-					fishInit ? `${shell} --init-command "${initCmd}"` : shell,
-					"/dev/null",
-				]
-			: fishInit
-				? ["script", "-q", "/dev/null", shell, "--init-command", initCmd]
-				: ["script", "-q", "/dev/null", shell];
-	const child = Bun.spawn(argv, {
+	const launch = buildShellLaunch(
+		shellName,
+		process.platform,
+		shell,
+		integrationPath,
+	);
+	const child = Bun.spawn(launch.argv, {
 		cwd: process.cwd(),
 		env: {
 			...process.env,
@@ -247,6 +317,8 @@ export async function runOverlay() {
 			DWIW_SOCK: sockPath,
 			DWIW_EXEC: process.execPath,
 			DWIW_SCRIPT: Bun.argv[1]?.endsWith(".ts") ? resolve(Bun.argv[1]) : "",
+			DWIW_REAL_ZDOTDIR: process.env.ZDOTDIR ?? "",
+			...launch.env,
 		},
 		stdin: slave,
 		stdout: slave,
@@ -300,14 +372,29 @@ export async function runOverlay() {
 		}
 		const data = readBuffer.toString("utf8", 0, bytes);
 		const marker = osc133Marker();
+		let offset = 0;
 		let match = marker.exec(data);
 		while (match) {
+			if (capturingOutput && match.index > offset)
+				lastOutput = (
+					lastOutput +
+					stripAnsi(data.slice(offset, match.index)).replace(/\r/g, "")
+				).slice(-12000);
+			if (match[1] === "C") {
+				lastOutput = "";
+				capturingOutput = true;
+			}
 			if (match[1] === "D" && match[2])
 				lastExitCode = Number(match[2].slice(1));
+			if (match[1] === "D") capturingOutput = false;
+			offset = match.index + match[0].length;
 			match = marker.exec(data);
 		}
-		const cleanedData = data.replace(marker, "");
-		lastOutput = (lastOutput + cleanedData).slice(-12000);
+		if (capturingOutput && offset < data.length)
+			lastOutput = (
+				lastOutput + stripAnsi(data.slice(offset)).replace(/\r/g, "")
+			).slice(-12000);
+		const cleanedData = data.replace(osc133Marker(), "");
 		process.stdout.write(cleanedData);
 		read(master, readBuffer, 0, readBuffer.length, null, onMaster);
 	};
@@ -316,6 +403,40 @@ export async function runOverlay() {
 	process.stdin.on("data", (chunk: Buffer) => {
 		writeChild(chunk);
 	});
+}
+
+export function socketPid(name: string) {
+	const match = /^sock-(\d+)\.sock$/.exec(name);
+	if (!match?.[1]) return undefined;
+	const pid = Number(match[1]);
+	return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+}
+
+export function pidIsAlive(pid: number, kill = process.kill) {
+	try {
+		kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException)?.code === "EPERM";
+	}
+}
+
+async function sweepStaleSockets(dir: string) {
+	let entries: string[];
+	try {
+		entries = await readdir(dir);
+	} catch {
+		return;
+	}
+	await Promise.all(
+		entries.map(async (entry) => {
+			const pid = socketPid(entry);
+			if (pid === undefined || pid === process.pid || pidIsAlive(pid)) return;
+			try {
+				await unlink(join(dir, entry));
+			} catch {}
+		}),
+	);
 }
 
 function osc133Marker() {

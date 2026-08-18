@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { routeLine } from "../src/router";
+import { hasUnbalancedQuote, routeLine } from "../src/router";
 
 const table = {
 	resolves: (token: string) =>
@@ -20,9 +20,23 @@ describe("routeLine", () => {
 	});
 
 	test("routes capitalized prose to intent", () => {
-		expect(routeLine("Summarize the big files here", table)).toMatchObject({
+		const capitalized = routeLine("Summarize the big files here", table);
+		expect(capitalized).toMatchObject({
 			kind: "intent",
+			reason: "prose-score",
 		});
+		const lowercase = routeLine("summarize the big files here", table);
+		expect(lowercase.kind).toBe(capitalized.kind);
+		expect(lowercase.reason).toBe(capitalized.reason);
+	});
+
+	test("never routes on capitalization alone", () => {
+		expect(routeLine("Deploy", table).reason).not.toBe(
+			"capitalized-unresolved",
+		);
+		expect(routeLine("Kubectl get pods -n prod", table).kind).not.toBe(
+			"intent",
+		);
 	});
 
 	test("routes lowercase prose to intent", () => {
@@ -36,12 +50,24 @@ describe("routeLine", () => {
 			kind: "command",
 			reason: "agent-cli",
 		});
+		expect(routeLine("codex explain this repo to me", table)).toMatchObject({
+			kind: "command",
+			reason: "agent-cli",
+		});
 	});
 
-	test("does not auto-execute resolved prose", () => {
+	test("executes every resolved first token as a command", () => {
 		expect(routeLine("echo why did that fail", table)).toMatchObject({
-			kind: "ambiguous",
+			kind: "command",
+			reason: "resolved-command",
 		});
+	});
+
+	test("treats shell syntax as command even when unresolved", () => {
+		expect(routeLine("./script.sh --fast", table).kind).toBe("command");
+		expect(routeLine("NODE_ENV=prod bun run start", table).kind).toBe(
+			"command",
+		);
 	});
 
 	test("supports explicit overrides", () => {
@@ -53,5 +79,63 @@ describe("routeLine", () => {
 			kind: "command",
 			line: "show me",
 		});
+	});
+
+	test("stays under the per-keystroke budget", () => {
+		const lines = [
+			"git commit -m 'fix the broken test'",
+			"why did the deploy fail this time",
+			"kubectl get pods -n prod | grep CrashLoop",
+			"find out why the build broke",
+		];
+		const start = performance.now();
+		for (let i = 0; i < 2000; i++)
+			for (const line of lines) routeLine(line, table);
+		const perCall = (performance.now() - start) / (2000 * lines.length);
+		expect(perCall).toBeLessThan(1);
+	});
+});
+
+describe("contractions and quotes", () => {
+	const real = {
+		resolves: (token: string) =>
+			new Set(["what", "i", "w", "echo", "git", "top", "cut", "ls"]).has(token),
+	};
+
+	test("routes a contraction question to intent, not a command", () => {
+		expect(routeLine("what'd i jus run?", real).kind).toBe("intent");
+		expect(routeLine("what've i got here", real).kind).toBe("intent");
+		expect(routeLine("why isn't this working", real).kind).toBe("intent");
+	});
+
+	test("keeps an apostrophe word as a single token", () => {
+		expect(routeLine("don't do that", real).kind).toBe("intent");
+	});
+
+	test("still runs a real invocation of an overloaded binary", () => {
+		expect(routeLine("what ./file.c", real).kind).toBe("command");
+		expect(routeLine("cut -d: -f1 /etc/passwd", real).kind).toBe("command");
+		expect(routeLine("top", real).kind).toBe("command");
+	});
+
+	test("keeps balanced quotes as a command", () => {
+		expect(routeLine("git commit -m 'fix the broken test'", real).kind).toBe(
+			"command",
+		);
+	});
+
+	test("passes an open quote to the shell for continuation", () => {
+		expect(routeLine("echo 'unterminated", real)).toMatchObject({
+			kind: "passthrough",
+			reason: "open-quote",
+		});
+		expect(routeLine('echo "still going', real).kind).toBe("passthrough");
+	});
+
+	test("does not mistake an apostrophe for an open quote", () => {
+		expect(hasUnbalancedQuote("what'd i jus run?")).toBe(false);
+		expect(hasUnbalancedQuote("git commit -m 'ok'")).toBe(false);
+		expect(hasUnbalancedQuote("echo 'open")).toBe(true);
+		expect(hasUnbalancedQuote("echo \\' escaped")).toBe(false);
 	});
 });

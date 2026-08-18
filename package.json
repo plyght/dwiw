@@ -13,11 +13,20 @@
 		"typecheck": "tsc --noEmit",
 		"lint": "biome check .",
 		"format": "biome format --write .",
-		"check": "bun run typecheck && bun run lint && bun test"
+		"check": "bun run typecheck && bun run lint && bun test",
+		"build": "bun build --compile --minify --sourcemap src/cli.ts --outfile dist/dwiw",
+		"build:darwin-arm64": "bun build --compile --minify --sourcemap --target=bun-darwin-arm64 src/cli.ts --outfile dist/dwiw-darwin-arm64",
+		"build:darwin-x64": "bun build --compile --minify --sourcemap --target=bun-darwin-x64 src/cli.ts --outfile dist/dwiw-darwin-x64",
+		"build:linux-x64": "bun build --compile --minify --sourcemap --target=bun-linux-x64 src/cli.ts --outfile dist/dwiw-linux-x64",
+		"build:all": "bun run build:darwin-arm64 && bun run build:darwin-x64 && bun run build:linux-x64",
+		"install:local": "bun run build && sh ./scripts/install-local.sh",
+		"release": "sh ./scripts/release.sh"
 	},
 	"dependencies": {
-		"@earendil-works/pi-agent-core": "0.80.2",
-		"@earendil-works/pi-ai": "0.80.2"
+		"@earendil-works/pi-ai": "0.80.7"
+	},
+	"overrides": {
+		"protobufjs": "7.6.5"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.5.1",

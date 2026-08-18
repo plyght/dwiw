@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { BrainEvent } from "../src/protocol";
 
-test("brain sidecar answers a prompt over the rpc protocol", async () => {
+test("brain sidecar fails closed over rpc without a model", async () => {
 	const proc = Bun.spawn(
 		["bun", new URL("../src/brain-rpc.ts", import.meta.url).pathname],
 		{
@@ -39,10 +39,11 @@ test("brain sidecar answers a prompt over the rpc protocol", async () => {
 	}
 	proc.kill();
 
-	const proposal = events.find(
-		(event): event is Extract<BrainEvent, { type: "proposal" }> =>
-			event.type === "proposal",
+	const error = events.find(
+		(event): event is Extract<BrainEvent, { type: "error" }> =>
+			event.type === "error",
 	);
-	expect(proposal?.command).toContain("find . -type f");
+	expect(error?.message).toContain("no model configured");
+	expect(events.some((event) => event.type === "proposal")).toBe(false);
 	expect(events.at(-1)?.type).toBe("done");
 });

@@ -2,23 +2,19 @@ import type { Socket } from "bun";
 
 export type IpcRequest =
 	| { op: "route"; line: string }
-	| { op: "ask"; line: string; cwd: string }
-	| { op: "jobs" }
-	| { op: "fg"; id: number };
+	| { op: "ask"; line: string; cwd: string };
 
 export type RouteReply = {
 	kind: "command" | "intent" | "ambiguous" | "passthrough";
 	line: string;
 };
 
-export type AskAction = "run" | "edit" | "chat";
+export type AskAction = "edit" | "run" | "chat";
 
 export type IpcMessage =
 	| RouteReply
 	| { out: string }
-	| { result: { action: AskAction; command?: string } }
-	| { jobs: { id: number; status: string; prompt: string }[] }
-	| { output: string; proposal?: string };
+	| { result: { action: AskAction; command?: string } };
 
 export type IpcConn = {
 	send: (message: IpcMessage) => void;

@@ -6,6 +6,24 @@ function __dwiw_cli
     end
 end
 
+function __dwiw_record_intent
+    if test -n "$fish_private_mode"
+        return
+    end
+    if functions -q _atuin_preexec; and functions -q _atuin_postexec
+        _atuin_preexec "$argv[1]"
+        true
+        _atuin_postexec
+        return
+    end
+    if command -q atuin
+        set -l history_id (ATUIN_LOG=error command atuin history start -- "$argv[1]" 2>/dev/null)
+        if test -n "$history_id"
+            ATUIN_LOG=error command atuin history end --exit 0 -- "$history_id" &>/dev/null
+        end
+    end
+end
+
 function __dwiw_on_enter
     set -l line (commandline)
     set -l trimmed (string trim -- "$line")
@@ -23,6 +41,10 @@ function __dwiw_on_enter
             commandline -f execute
             return
     end
+    if type -q -- "$first"
+        commandline -f execute
+        return
+    end
     set -l out (__dwiw_cli route -- "$line")
     if test (count $out) -eq 0
         commandline -f execute
@@ -32,18 +54,19 @@ function __dwiw_on_enter
     set -l norm (string join \n -- $out[2..-1])
     switch $kind
         case intent
+            __dwiw_record_intent "$line"
             commandline -r ''
             commandline -f repaint
             echo
             set -l res (__dwiw_cli ask --cwd "$PWD" -- "$norm")
             set -l verb $res[1]
             set -l cmd (string join \n -- $res[2..-1])
-            if test "$verb" = RUN; and test -n (string trim -- "$cmd")
-                commandline -r -- "$cmd"
-                commandline -f execute
-            else if test "$verb" = EDIT; and test -n (string trim -- "$cmd")
+            if test "$verb" = EDIT; and test -n (string trim -- "$cmd")
                 commandline -r -- "$cmd"
                 commandline -f repaint
+            else if test "$verb" = RUN; and test -n (string trim -- "$cmd")
+                commandline -r -- "$cmd"
+                commandline -f execute
             end
         case command
             if test "$norm" != "$line"

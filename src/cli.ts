@@ -1,6 +1,10 @@
 #!/usr/bin/env bun
 const command = Bun.argv[2];
 
+if (command === "brain-rpc") {
+	await import("./brain-rpc");
+	process.exit(0);
+}
 if (command === "login") {
 	const { runLogin } = await import("./auth");
 	await runLogin();
@@ -11,12 +15,11 @@ if (command === "logout") {
 	await runLogout();
 	process.exit(0);
 }
-if (
-	command === "route" ||
-	command === "ask" ||
-	command === "jobs" ||
-	command === "fg"
-) {
+if (command === "setup") {
+	const completed = await runSetup(true);
+	process.exit(completed ? 0 : 1);
+}
+if (command === "route" || command === "ask") {
 	await runClient(command);
 	process.exit(0);
 }
@@ -25,20 +28,72 @@ if (command === "--help" || command === "-h") {
 		[
 			"dwiw — talk to your shell",
 			"  dwiw          start the shell overlay",
+			"  dwiw setup    configure proposal behavior and model provider",
 			"  dwiw login    sign in to OpenAI Codex (OAuth)",
 			"  dwiw logout   remove saved Codex credentials",
-			"  dwiw jobs     list background agent jobs",
-			"  dwiw fg <id>  show a background agent job",
 			"  inside the shell: !!text forces intent, ::command forces a command",
 		].join("\n"),
 	);
 	process.exit(0);
 }
 
+const { isOnboardingNeeded } = await import("./config");
+if (
+	(await isOnboardingNeeded()) &&
+	process.stdin.isTTY &&
+	process.stdout.isTTY
+) {
+	const completed = await runSetup(false);
+	if (!completed) process.exit(process.exitCode ?? 0);
+}
+
 const { runOverlay } = await import("./overlay");
 await runOverlay();
 
-async function runClient(op: "route" | "ask" | "jobs" | "fg") {
+async function runSetup(explicit: boolean) {
+	if (!process.stdin.isTTY || !process.stdout.isTTY) {
+		if (explicit) console.error("dwiw setup needs an interactive terminal.");
+		return false;
+	}
+	const [{ loadConfig, saveConfig }, { runOnboarding }] = await Promise.all([
+		import("./config"),
+		import("./onboarding"),
+	]);
+	const config = await loadConfig();
+	try {
+		const result = await runOnboarding({
+			initialAutoRun: config.autoRun,
+			initialProvider:
+				config.provider === "openai-codex" || config.provider === "anthropic"
+					? config.provider
+					: null,
+			onComplete: async (selection) => {
+				if (selection.providerSetup === "codex-login") {
+					process.stdin.resume();
+					const { runLogin } = await import("./auth");
+					await runLogin();
+					if (process.exitCode && process.exitCode !== 0)
+						throw new Error("Codex sign-in did not complete.");
+				}
+				await saveConfig({
+					autoRun: selection.autoRun,
+					provider: selection.provider ?? "",
+					model: selection.provider === config.provider ? config.model : "",
+					onboardingComplete: true,
+				});
+			},
+		});
+		return result !== null;
+	} catch (error) {
+		console.error(
+			`dwiw: setup failed — ${error instanceof Error ? error.message : String(error)}`,
+		);
+		process.exitCode = 1;
+		return false;
+	}
+}
+
+async function runClient(op: "route" | "ask") {
 	const sock = Bun.env.DWIW_SOCK;
 	const args = Bun.argv.slice(3);
 	const dashes = args.indexOf("--");
@@ -66,33 +121,32 @@ async function runClient(op: "route" | "ask" | "jobs" | "fg") {
 		if (op === "ask") {
 			let action = "chat";
 			let cmd = "";
-			await ipcRequest(sock, { op: "ask", line, cwd }, (message) => {
-				if ("out" in message) process.stderr.write(message.out);
-				if ("result" in message) {
-					action = message.result.action;
-					cmd = message.result.command ?? "";
-				}
+			const { createSpinner, detectCapabilities } = await import("./ui");
+			const caps = detectCapabilities({
+				isTTY: Boolean(process.stderr.isTTY),
 			});
+			const spinner = createSpinner({
+				label: "thinking",
+				enabled: caps.animation,
+			});
+			spinner.start();
+			try {
+				await ipcRequest(sock, { op: "ask", line, cwd }, (message) => {
+					if ("out" in message) {
+						spinner.stop();
+						process.stderr.write(message.out);
+					}
+					if ("result" in message) {
+						spinner.stop();
+						action = message.result.action;
+						cmd = message.result.command ?? "";
+					}
+				});
+			} finally {
+				spinner.stop();
+			}
+			if (action === "edit") process.stdout.write(`EDIT\n${cmd}`);
 			if (action === "run") process.stdout.write(`RUN\n${cmd}`);
-			else if (action === "edit") process.stdout.write(`EDIT\n${cmd}`);
-			return;
-		}
-		if (op === "jobs") {
-			await ipcRequest(sock, { op: "jobs" }, (message) => {
-				if ("jobs" in message)
-					for (const job of message.jobs)
-						process.stdout.write(`[${job.id}] ${job.status} ${job.prompt}\n`);
-			});
-			return;
-		}
-		if (op === "fg") {
-			const id = Number(args.find((arg) => /^\d+$/.test(arg)) ?? "0");
-			await ipcRequest(sock, { op: "fg", id }, (message) => {
-				if ("output" in message) {
-					process.stdout.write(`${message.output}\n`);
-					if (message.proposal) process.stdout.write(`\n${message.proposal}\n`);
-				}
-			});
 			return;
 		}
 	} catch {

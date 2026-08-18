@@ -35,17 +35,18 @@ export async function buildContext(
 	for (const plugin of plugins) {
 		const value = await plugin.injectContext?.(context);
 		if (value && Array.isArray((value as { facts?: unknown }).facts))
-			memory = (value as { facts: string[] }).facts;
+			memory = (value as { facts: string[] }).facts.map(redactSensitiveText);
 	}
 	return {
+		shell: context.shell,
 		cwd: context.cwd,
-		history: context.history.slice(-20).map(redact),
-		lastOutput: redact(context.lastOutput).slice(-8000),
+		history: context.history.slice(-20).map(redactSensitiveText),
+		lastOutput: redactSensitiveText(context.lastOutput).slice(-8000),
 		lastExitCode: context.lastExitCode,
 		memory,
 		conversation: (context.conversation ?? []).slice(-8).map((turn) => ({
 			role: turn.role,
-			text: redact(turn.text),
+			text: redactSensitiveText(turn.text),
 		})),
 	};
 }
@@ -56,8 +57,8 @@ function shellContextPlugin(): DwiwPlugin {
 		injectContext(context) {
 			return {
 				cwd: context.cwd,
-				history: context.history.slice(-20).map(redact),
-				lastOutput: redact(context.lastOutput).slice(-8000),
+				history: context.history.slice(-20).map(redactSensitiveText),
+				lastOutput: redactSensitiveText(context.lastOutput).slice(-8000),
 				lastExitCode: context.lastExitCode,
 			};
 		},
@@ -90,11 +91,37 @@ function memoryPlugin(): DwiwPlugin {
 	};
 }
 
-function redact(value: string) {
+export function redactSensitiveText(value: string) {
 	return value
 		.replace(
-			/([A-Z0-9_]*(?:TOKEN|SECRET|KEY|PASSWORD)[A-Z0-9_]*=)[^\s]+/gi,
+			/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+(?::[^/\s@]*)?@/gi,
+			"$1[redacted]@",
+		)
+		.replace(/(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/-]{8,}=*/gi, "$1[redacted]")
+		.replace(
+			/(^|\s)(--(?:api[-_]?key|access[-_]?key|access[-_]?token|auth[-_]?token|client[-_]?secret|password|passwd|secret|token))(=|\s+)("[^"\r\n]*"|'[^'\r\n]*'|[^\s]+)/gim,
+			"$1$2$3[redacted]",
+		)
+		.replace(
+			/(\b[A-Z0-9_]*(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD)[A-Z0-9_]*\s*=\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s]+)/gi,
 			"$1[redacted]",
 		)
-		.replace(/(?:sk|pk)-[A-Za-z0-9_-]{20,}/g, "[redacted]");
+		.replace(
+			/(["']?(?:api[-_]?key|access[-_]?key|access[-_]?token|auth[-_]?token|client[-_]?secret|password|passwd|secret|token)["']?\s*:\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s,}]+)/gi,
+			"$1[redacted]",
+		)
+		.replace(
+			/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
+			"[redacted]",
+		)
+		.replace(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, "[redacted]")
+		.replace(/\bAIza[A-Za-z0-9_-]{30,}\b/g, "[redacted]")
+		.replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[redacted]")
+		.replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[redacted]")
+		.replace(/\bglpat-[A-Za-z0-9_-]{20,}\b/g, "[redacted]")
+		.replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, "[redacted]")
+		.replace(/\bnpm_[A-Za-z0-9]{20,}\b/g, "[redacted]")
+		.replace(/\bpypi-[A-Za-z0-9_-]{20,}\b/g, "[redacted]")
+		.replace(/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{12,}\b/g, "[redacted]")
+		.replace(/\b(?:sk|pk)-[A-Za-z0-9_-]{20,}\b/g, "[redacted]");
 }

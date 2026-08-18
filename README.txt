@@ -1,48 +1,227 @@
 dwiw
+do what i want
 
-hey computer: Do What I Want!
 
-Shell-agnostic overlay for native commands and natural-language intents on one line. Commands run as commands. Requests become editable proposals before execution.
+THE POINT
 
-Install:
+You should have to think as little as possible.
 
+No capital letter to remember. No exclamation mark. No prefix. No mode to
+switch into. You type a line and press Enter, the same as you always have.
+
+    ls src                      runs, instantly, as a command
+    fix the last failure        becomes a command proposal
+
+That is the whole interface. dwiw looks at the line and decides. A command
+runs as a command. By default, a request turns into a shell command sitting
+on your prompt, which you can edit or delete before it runs. You can configure
+dwiw to run safe proposals immediately instead.
+
+One line in, one runnable command out. Press Enter.
+
+Other overlays make you mark your intent. Butterfish, for example, needs
+you to start a prompt with a capital letter. That is a small tax, but you
+pay it on every single line, forever, and you pay it in the one place where
+you were not thinking about anything except the task. dwiw does not charge
+it.
+
+
+IT COSTS NOTHING TO TYPE A COMMAND
+
+The router is local. It is plain code -- a resolution table of what is
+actually on your PATH, plus lexical analysis of the line. There is no model
+call in the routing path.
+
+So `git status` costs zero tokens and zero added latency. A model is only
+consulted once the line has already been classified as a request. Tools
+that send every keystroke to an API cannot make that promise.
+
+
+INSTALL
+
+dwiw ships as a single self-contained binary. No runtime required on the
+target machine.
+
+From source:
+
+    git clone https://github.com/plyght/dwiw.git
+    cd dwiw
     bun install
+    bun run install:local
 
-Run:
+That builds `dist/dwiw` and copies it to ~/.local/bin/dwiw. No sudo. Set
+DWIW_PREFIX to install somewhere else:
 
-    bun run dev
+    DWIW_PREFIX=/usr/local/bin bun run install:local
 
-Use:
+If ~/.local/bin is not on your PATH yet:
+
+    fish        fish_add_path ~/.local/bin
+    bash/zsh    export PATH="$HOME/.local/bin:$PATH"
+
+From a release tarball, pick the archive matching your platform
+(darwin-arm64, darwin-x64, linux-x64), then:
+
+    tar -xzf dwiw-<version>-<platform>.tar.gz
+    install -m 755 dwiw ~/.local/bin/dwiw
+
+
+USE
+
+    dwiw
+
+The first interactive run opens a short setup flow, then starts the overlay:
+your own shell, wrapped, with routing on top. Existing installs see the flow
+once after upgrading. Setup asks how proposals should behave and which model
+provider to use. Run `dwiw setup` whenever you want to change those choices.
+Your current choices are selected when you run it again. Then just type.
+
+First-run setup is skipped when stdin is not an interactive terminal, so
+scripts do not get stuck waiting for answers. `dwiw setup` requires an
+interactive terminal and exits with an explanation otherwise.
 
     ls src
     fix the last failure
+    what is eating port 3000
+    git log --oneline -5
+
+By default, requests arrive as a proposal on your prompt. Accept it, edit it,
+or clear the line. Set autoRun to true to run proposals immediately unless a
+safety setting requires review.
+
+
+DWIW IS NOT AN AGENT
+
+It does not want to be. There is no task loop, no plan, no autonomous
+multi-step session, and no background work to check on later. You ask for
+one thing and get one command or a short answer. Recent in-session context
+can resolve a brief follow-up.
+
+That covers most of what you actually type at a shell. When it does not --
+when the job really needs a plan and several steps -- reach for a real
+agent. Claude Code and Codex are good at that, and dwiw stays out of the
+way:
+
+    claude fix the failing integration tests
+    codex refactor this module
+
+Lines that begin with a known agent CLI pass straight through and run
+natively, untouched. dwiw hands off cleanly rather than trying to compete.
+
+
+ESCAPE HATCHES
+
+The prefixes are overrides, not the normal way in. You will rarely need
+them. They exist for the case where the router guessed wrong, or where you
+already know what you want and would rather not find out.
+
+    !!    force the line to be treated as a request
+    ::    force the line to be treated as a shell command
+
     !!fix the last failure
     ::show current directory
 
-Prefixes:
+If you find yourself reaching for a prefix often, that is a routing bug
+worth reporting.
 
-    !!    force natural-language intent
-    ::    force shell command
 
-Check:
+SHELLS
 
-    bun run check
+fish, bash, and zsh. The `script` command must be available; dwiw uses it
+to give the wrapped shell a real tty.
 
-Config:
+
+PROVIDERS
+
+Two ways to give dwiw a model. Either is enough.
+
+OpenAI Codex, over OAuth:
+
+    dwiw login
+
+Credentials are stored locally. `dwiw logout` removes them.
+
+Anthropic, over an API key:
+
+    export ANTHROPIC_API_KEY=...
+
+If neither is configured, routing still works -- the local router does not
+need a model -- but requests print an error and return to an empty prompt.
+
+When no provider is pinned in config, dwiw picks one: Codex if you are
+signed in (default model gpt-5.6-luna), otherwise Anthropic if a key is
+present (default model claude-haiku-4-5).
+
+For an AI request, dwiw sends the provider your cwd, up to 20 recent routed
+lines, the most recent command output, recalled memory, and a small recent
+conversation window. Context is capped and common credential formats are
+redacted first, but pattern-based redaction cannot guarantee that every
+possible secret format is removed.
+
+
+COMMANDS
+
+    dwiw            start the shell overlay
+    dwiw setup      configure proposal behavior and model provider
+    dwiw login      sign in to OpenAI Codex (OAuth)
+    dwiw logout     remove saved Codex credentials
+    dwiw --help     print this list
+
+`dwiw route` and `dwiw ask` also exist. They are the interface the shell
+integration talks to, not something you invoke by hand.
+
+
+CONFIG
 
     ~/.dwiw/config.json
 
-Example:
+The first-run setup flow creates this file. `dwiw setup` updates it later.
+You can also edit it directly.
+
+Every field, with its default:
 
     {
-      "proposalUx": "inline",
-      "destructiveGuard": false,
+      "autoRun": false,
+      "destructiveGuard": true,
       "confirmAll": false,
-      "provider": "anthropic",
-      "model": "claude-sonnet-4-5-20250929",
-      "plugins": []
+      "provider": "",
+      "model": "",
+      "plugins": [],
+      "onboardingComplete": false
     }
 
-Plugin docs:
+    autoRun           true runs proposals immediately when no safety setting
+                      requires review. false leaves them editable.
+    destructiveGuard  true warns when a proposed command looks
+                      destructive (rm -rf, dd if=, git push --force,
+                      redirects into /dev/) and leaves it editable.
+    confirmAll        true warns on every proposed command, destructive or
+                      not, and leaves it editable.
+    provider          "openai-codex" or "anthropic". Empty means choose
+                      automatically.
+    model             model id for that provider. Empty means use the
+                      provider default.
+    plugins           absolute paths to plugin modules.
+    onboardingComplete
+                      records that first-run setup finished. Use `dwiw setup`
+                      instead of changing this field by hand.
+
+Environment variables override the corresponding fields: DWIW_PROVIDER,
+DWIW_MODEL, and DWIW_PLUGINS (colon-separated paths).
+
+
+PLUGINS
 
     docs/plugins.md
+
+
+DEVELOPMENT
+
+    bun install
+    bun run dev             run from source
+    bun run check           typecheck + lint + test
+    bun run format          format
+    bun run build           compile dist/dwiw for this machine
+    bun run build:all       compile all three platform binaries
+    bun run release v0.1.0  build, package, and print the gh release
+                            command (dry run by default)
