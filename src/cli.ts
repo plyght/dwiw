@@ -23,6 +23,11 @@ if (command === "route" || command === "ask") {
 	await runClient(command);
 	process.exit(0);
 }
+if (command === "--version" || command === "-v" || command === "version") {
+	const { version } = await import("../package.json");
+	console.log(version);
+	process.exit(0);
+}
 if (command === "--help" || command === "-h") {
 	console.log(
 		[
@@ -31,6 +36,7 @@ if (command === "--help" || command === "-h") {
 			"  dwiw setup    configure proposal behavior and model provider",
 			"  dwiw login    sign in to OpenAI Codex (OAuth)",
 			"  dwiw logout   remove saved Codex credentials",
+			"  dwiw version  print the installed version",
 			"  inside the shell: !!text forces intent, ::command forces a command",
 		].join("\n"),
 	);
