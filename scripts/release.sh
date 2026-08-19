@@ -5,8 +5,13 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
 tag=${1:-}
+package_version=$(bun -e 'console.log((await import("./package.json")).default.version)')
 if [ -z "$tag" ]; then
-	echo "usage: bun run release v0.1.0" >&2
+	echo "usage: bun run release v$package_version" >&2
+	exit 1
+fi
+if [ "$tag" != "v$package_version" ]; then
+	echo "release: tag $tag does not match package.json version $package_version" >&2
 	exit 1
 fi
 

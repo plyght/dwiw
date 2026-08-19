@@ -4,7 +4,7 @@ import { CORPUS, RESOLVED } from "./corpus";
 
 const table = { resolves: (token: string) => RESOLVED.has(token) };
 
-const ACCURACY_THRESHOLD = 0.99;
+const REGRESSION_MATCH_THRESHOLD = 0.99;
 
 type Bucket = { total: number; hit: number; soft: number; miss: number };
 
@@ -12,7 +12,7 @@ test("corpus has enough labeled lines", () => {
 	expect(CORPUS.length).toBeGreaterThanOrEqual(250);
 });
 
-test("router classifies the corpus above the accuracy threshold", () => {
+test("router preserves the hand-authored regression corpus", () => {
 	const buckets = new Map<string, Bucket>();
 	const failures: string[] = [];
 	let soft = 0;
@@ -58,10 +58,10 @@ test("router classifies the corpus above the accuracy threshold", () => {
 		.join("\n");
 
 	console.log(
-		`${report}\ndecisive: ${decisiveHit}/${decisiveTotal} (${(accuracy * 100).toFixed(2)}%) ambiguous=${CORPUS.length - decisiveTotal} soft=${soft}`,
+		`${report}\nin-sample regression matches: ${decisiveHit}/${decisiveTotal} (${(accuracy * 100).toFixed(2)}%) ambiguous-labels=${CORPUS.length - decisiveTotal} soft-misses=${soft}`,
 	);
-	if (accuracy < ACCURACY_THRESHOLD) console.log(failures.join("\n"));
-	expect(accuracy).toBeGreaterThanOrEqual(ACCURACY_THRESHOLD);
+	if (accuracy < REGRESSION_MATCH_THRESHOLD) console.log(failures.join("\n"));
+	expect(accuracy).toBeGreaterThanOrEqual(REGRESSION_MATCH_THRESHOLD);
 });
 
 test("router corpus benchmark measures warmed classification speed", () => {

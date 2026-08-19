@@ -43,6 +43,30 @@ but `what does this repo do?` is still sentence-shaped and routes as a request;
 `what ./file.c` remains a native command. The same local rule handles other
 English collisions without requiring a prefix.
 
+
+ROUTER VALIDATION
+
+The checked-in corpus is a hand-authored regression suite. It proves that
+known cases stay fixed; it is not an accuracy benchmark and must not be
+reported as one.
+
+For accuracy work, freeze an external labeled JSONL dataset before running
+the router. Each row supplies an id, line, command-or-intent label, clusterId,
+and whether its first token resolves in the evaluated shell environment.
+Paraphrases and command/request pairs share a clusterId so they cannot leak
+between deterministic train, development, and holdout splits.
+
+    bun run evaluate:router external.jsonl holdout dwiw-router-v1 100 aggregate
+
+The report keeps the two consequential errors separate: false-command rate
+for requests that would execute in the shell, and false-request rate for
+commands that would be sent to the agent. Since the runtime currently executes
+an ambiguous route, ambiguity counts as a false command for a true request.
+The report includes Wilson 95% intervals, whole-cluster accuracy, source and
+category buckets, and warmed p50/p95/p99 router latency. Aggregate mode omits
+the held-out text; details mode reveals failed lines and is for development
+data only. Do not tune against a reported holdout.
+
 INSTALL
 
 dwiw ships as a single self-contained binary. No runtime required on the
@@ -271,5 +295,5 @@ DEVELOPMENT
     bun run format          format
     bun run build           compile dist/dwiw for this machine
     bun run build:all       compile all three platform binaries
-    bun run release v0.1.0  build, package, and print the gh release
+    bun run release v0.2.0  build, package, and print the gh release
                             command (dry run by default)

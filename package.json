@@ -1,6 +1,6 @@
 {
 	"name": "dwiw",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Shell-agnostic DWIW overlay with deterministic routing and a pi-composed brain adapter.",
 	"license": "MIT",
 	"type": "module",
@@ -13,6 +13,7 @@
 		"typecheck": "tsc --noEmit",
 		"lint": "biome check .",
 		"format": "biome format --write .",
+		"evaluate:router": "bun run scripts/evaluate-router.ts",
 		"check": "bun run typecheck && bun run lint && bun test",
 		"build": "bun build --compile --minify --sourcemap src/cli.ts --outfile dist/dwiw",
 		"build:darwin-arm64": "bun build --compile --minify --sourcemap --target=bun-darwin-arm64 src/cli.ts --outfile dist/dwiw-darwin-arm64",
