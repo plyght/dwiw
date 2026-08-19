@@ -106,11 +106,11 @@ Every tool call is visible above the prompt with its real name and a concise
 target:
 
     list_files
-    read_file  package.json
-    search_text  "version"
-    replace_text  package.json
-    session_history  "timeout"
-    sdt_history  why src/config.ts
+    read_file package.json
+    search_text "version"
+    replace_text package.json
+    session_history "timeout"
+    sdt_history why src/config.ts
 
 Those lines are activity, not commands. They are never inserted into the
 editable prompt, and raw tool arguments and file contents are not printed.

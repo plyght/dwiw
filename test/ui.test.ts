@@ -369,17 +369,17 @@ describe("activity surface", () => {
 	test("tool activity uses semantic human steps instead of command echoes", () => {
 		expect(
 			plain.formatActivity({ action: "read", target: "package.json" }),
-		).toBe("read_file  package.json");
+		).toBe("read_file package.json");
 		expect(
 			plain.formatActivity({ action: "search", target: "BrainEvent" }),
-		).toBe("search_text  BrainEvent");
+		).toBe("search_text BrainEvent");
 		expect(
 			plain.formatActivity({
 				action: "tool",
 				tool: "repository metadata",
 				target: "origin",
 			}),
-		).toBe("repository metadata  origin");
+		).toBe("repository metadata origin");
 		for (const activity of [
 			plain.formatActivity({ action: "edit", target: "src/ui.ts" }),
 			plain.formatActivity({ action: "run", target: "tests" }),
@@ -394,7 +394,7 @@ describe("activity surface", () => {
 	test("tool activity collapses untrusted detail to one line", () => {
 		expect(
 			plain.formatActivity({ action: "read", target: "one\n two\tthree" }),
-		).toBe("read_file  one two three");
+		).toBe("read_file one two three");
 	});
 
 	test("steps are single line with a stable width gutter", () => {
