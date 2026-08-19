@@ -6,10 +6,20 @@ import { join } from "node:path";
 import { integrationFor, type ShellName, shQuote } from "../src/overlay";
 import { openPty } from "../src/pty";
 
+function interactiveBash() {
+	const path = Bun.which("bash");
+	if (!path) return null;
+	const version = Bun.spawnSync([path, "-c", 'printf %s "$BASH_VERSINFO"'], {
+		stderr: "ignore",
+		stdout: "pipe",
+	}).stdout.toString();
+	return Number.parseInt(version, 10) >= 4 ? path : null;
+}
+
 const shells: { name: ShellName; path: string | null }[] = [
 	{ name: "fish", path: Bun.which("fish") },
 	{ name: "zsh", path: Bun.which("zsh") },
-	{ name: "bash", path: Bun.which("bash") },
+	{ name: "bash", path: interactiveBash() },
 ];
 
 async function waitForFile(path: string, timeout = 8000, detail = () => "") {

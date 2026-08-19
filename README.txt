@@ -190,7 +190,7 @@ worth reporting.
 
 SHELLS
 
-fish, bash, and zsh. The `script` command must be available; dwiw uses it
+fish, Bash 4 or newer, and zsh. The `script` command must be available; dwiw uses it
 to give the wrapped shell a real tty. A window resize is applied to that
 inner tty directly, because `script` does not forward one.
 
