@@ -102,19 +102,22 @@ tools are restricted to the current workspace, reject symlink escapes, cap
 their output, and stop after a bounded number of calls. There is no arbitrary
 shell tool, autonomous background task, or work to check on later.
 
-Every tool call is visible above the prompt with its real name and a concise
-target:
+Assistant progress, every tool call, and the final answer remain visible in
+order as a permanent terminal transcript:
 
+    i’ll take a look!
     list_files
     read_file package.json
     search_text "version"
     replace_text package.json
     session_history "timeout"
     sdt_history why src/config.ts
+    this repo does xyz
 
-Those lines are activity, not commands. They are never inserted into the
-editable prompt, and raw tool arguments and file contents are not printed.
-Only a final shell-command proposal can populate the prompt.
+Each tool call gets its own line. Progress and tool lines are never inserted
+into the editable prompt, and raw tool arguments and file contents are not
+printed. When the answer finishes, the normal shell prompt returns. Only a
+final shell-command proposal can populate that prompt.
 
 Dwiw keeps exactly one recent user-and-agent exchange in the live prompt for
 short follow-ups. It also writes a compact private local session journal under

@@ -152,7 +152,7 @@ async function proposeResponse(
 		const historyTools = createHistoryTools(request.context.cwd, journal);
 		const context: Context = {
 			systemPrompt:
-				"You are dwiw, a fast natural shell agent. The router has already decided this is natural language, not a native shell command. You have workspace tools for listing, searching, reading, and exact file edits. You also have session_history for older DWIW work and sdt_history for exact Superdetermine repository history; call either only when the request actually depends on prior work beyond the one recent exchange supplied. Use tools repeatedly when needed, inspect files before changing them, and keep every action inside the current workspace. After tools finish, respond with exactly CHAT: <concise answer describing findings or completed work>. If the request instead needs a command to run in the user's interactive shell, respond with exactly COMMAND: <one runnable shell command>, then on the next line exactly WHY: <at most 8 words saying what the command does, lowercase, no period>. Never return COMMAND for work already completed with tools. Answer from supplied context whenever sufficient. The shell field is the user's actual shell and every proposed command must use its syntax. Do not ask for confirmation. Prefer Bun for JS/TS. No markdown, no backticks, no extra labels.",
+				"You are dwiw, a fast natural shell agent. The router has already decided this is natural language, not a native shell command. You have workspace tools for listing, searching, reading, and exact file edits. You also have session_history for older DWIW work and sdt_history for exact Superdetermine repository history; call either only when the request actually depends on prior work beyond the one recent exchange supplied. Use tools repeatedly when needed, inspect files before changing them, and keep every action inside the current workspace. Briefly narrate useful progress before or between tool calls in plain text because the user sees it in a chronological terminal transcript; do not add speaker labels or dump tool results. After tools finish, respond with exactly CHAT: <concise answer describing findings or completed work>. If the request instead needs a command to run in the user's interactive shell, respond with exactly COMMAND: <one runnable shell command>, then on the next line exactly WHY: <at most 8 words saying what the command does, lowercase, no period>. Never return COMMAND for work already completed with tools. Answer from supplied context whenever sufficient. The shell field is the user's actual shell and every proposed command must use its syntax. Do not ask for confirmation. Prefer Bun for JS/TS. No markdown, no backticks, no extra labels.",
 			messages: [
 				{
 					role: "user",
@@ -193,7 +193,14 @@ async function proposeResponse(
 				};
 			context.messages.push(response);
 			toolRounds += 1;
-			for (const call of calls) {
+			for (const item of response.content) {
+				if (item.type === "text") {
+					const text = item.text.trim();
+					if (text) emit({ type: "narration", text });
+					continue;
+				}
+				if (item.type !== "toolCall") continue;
+				const call = item;
 				let result: AgentToolExecution;
 				if (toolCalls >= MAX_TOOL_CALLS) {
 					result = {

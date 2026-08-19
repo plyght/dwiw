@@ -234,11 +234,19 @@ test("runs tool calls across model rounds and exposes their real names", async (
 	}> = [];
 	const responses = [
 		assistant([
+			{ type: "text", text: "i’ll take a look!" },
 			{
 				type: "toolCall",
 				id: "call-1",
 				name: "read_file",
 				arguments: { path: "package.json" },
+			},
+			{ type: "text", text: "now i’m checking the readme." },
+			{
+				type: "toolCall",
+				id: "call-2",
+				name: "read_file",
+				arguments: { path: "README.txt" },
 			},
 		]),
 		assistant([{ type: "text", text: "CHAT: this is the dwiw repo" }]),
@@ -266,12 +274,21 @@ test("runs tool calls across model rounds and exposes their real names", async (
 		}),
 	);
 	expect(events).toEqual([
+		{ type: "narration", text: "i’ll take a look!" },
 		{
 			type: "activity",
 			id: "call-1",
 			action: "read",
 			tool: "read_file",
 			target: "package.json",
+		},
+		{ type: "narration", text: "now i’m checking the readme." },
+		{
+			type: "activity",
+			id: "call-2",
+			action: "read",
+			tool: "read_file",
+			target: "README.txt",
 		},
 		{ type: "text", text: "this is the dwiw repo" },
 		{ type: "done" },
@@ -281,6 +298,7 @@ test("runs tool calls across model rounds and exposes their real names", async (
 	expect(contexts[1]?.messages.map((message) => message.role)).toEqual([
 		"user",
 		"assistant",
+		"toolResult",
 		"toolResult",
 	]);
 	expect(contexts[1]?.messages[2]).toMatchObject({

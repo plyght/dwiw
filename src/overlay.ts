@@ -313,6 +313,10 @@ export async function runOverlay() {
 					chatText += event.text;
 					conn.send({ out: event.text });
 				}
+				if (event.type === "narration") {
+					const narration = event.text.trim();
+					if (narration) conn.send({ out: `${narration}\n` });
+				}
 				if (event.type === "activity") {
 					conn.send({ out: `${formatActivity(event)}\n` });
 				}

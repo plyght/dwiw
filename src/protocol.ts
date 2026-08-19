@@ -32,6 +32,7 @@ export type ToolActivity = {
 
 export type BrainEvent =
 	| { type: "text"; text: string }
+	| { type: "narration"; text: string }
 	| ({ type: "activity" } & ToolActivity)
 	| { type: "proposal"; command: string; explanation?: string }
 	| { type: "done" }
