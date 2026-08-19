@@ -493,7 +493,7 @@ export function createUi(
 		const target = activity.target?.replace(/\s+/g, " ").trim();
 		const tool = activity.tool?.replace(/\s+/g, " ").trim();
 		const name = tool || names[activity.action];
-		return `${accent(glyphs.active)} ${name}${target ? `  ${muted(target)}` : ""}`;
+		return `${accent(name)}${target ? `  ${muted(target)}` : ""}`;
 	};
 
 	const stepGlyph = (state: StepState): string => {
