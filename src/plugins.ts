@@ -44,7 +44,7 @@ export async function buildContext(
 		lastOutput: redactSensitiveText(context.lastOutput).slice(-8000),
 		lastExitCode: context.lastExitCode,
 		memory,
-		conversation: (context.conversation ?? []).slice(-8).map((turn) => ({
+		conversation: (context.conversation ?? []).slice(-2).map((turn) => ({
 			role: turn.role,
 			text: redactSensitiveText(turn.text),
 		})),

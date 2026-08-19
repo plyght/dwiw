@@ -8,7 +8,13 @@ import type {
 import { completeSimple, getModel } from "@earendil-works/pi-ai/compat";
 import { type AgentToolExecution, createAgentTools } from "./agent-tools";
 import { getCodexToken } from "./auth";
+import { createHistoryTools } from "./history-tools";
 import type { BrainEvent, BrainRequest, ToolActivityAction } from "./protocol";
+import {
+	createSessionJournal,
+	type SessionJournal,
+	type SessionToolAction,
+} from "./session-journal";
 
 const MAX_TOOL_ROUNDS = 5;
 const MAX_TOOL_CALLS = 8;
@@ -26,6 +32,7 @@ export type BrainOptions = {
 	complete?: typeof completeSimple;
 	getToken?: typeof getCodexToken;
 	createTools?: typeof createAgentTools;
+	createJournal?: typeof createSessionJournal;
 };
 
 type ProposeResult =
@@ -34,9 +41,39 @@ type ProposeResult =
 	| { kind: "error"; message: string };
 
 export function createBrain(options: BrainOptions = {}): Brain {
+	const journals = new Map<string, SessionJournal>();
+	const journalFor = (cwd: string): SessionJournal => {
+		const existing = journals.get(cwd);
+		if (existing) return existing;
+		let journalPromise: Promise<SessionJournal> | undefined;
+		const load = async () => {
+			if (!journalPromise)
+				journalPromise = (options.createJournal ?? createSessionJournal)(cwd);
+			return await journalPromise;
+		};
+		const lazy: SessionJournal = {
+			cwd,
+			sessionId: "pending",
+			path: "",
+			currentTurns: [],
+			record: async (turn) => await (await load()).record(turn),
+			search: async (searchOptions) =>
+				await (await load()).search(searchOptions),
+		};
+		journals.set(cwd, lazy);
+		return lazy;
+	};
 	return {
 		async ask(request, emit) {
-			const response = await proposeResponse(request, options, emit);
+			const journal = journalFor(request.context.cwd);
+			const toolActions: SessionToolAction[] = [];
+			const response = await proposeResponse(
+				request,
+				options,
+				emit,
+				journal,
+				toolActions,
+			);
 			if (response.kind === "chat") emit({ type: "text", text: response.text });
 			else if (response.kind === "error")
 				emit({ type: "error", message: response.message });
@@ -46,6 +83,18 @@ export function createBrain(options: BrainOptions = {}): Brain {
 					command: response.command,
 					explanation: response.why,
 				});
+			if (response.kind !== "error") {
+				await journal
+					.record({
+						userRequest: request.message,
+						finalResponse: {
+							kind: response.kind,
+							text: response.kind === "chat" ? response.text : response.command,
+						},
+						toolActions,
+					})
+					.catch(() => undefined);
+			}
 			emit({ type: "done" });
 		},
 	};
@@ -55,6 +104,8 @@ async function proposeResponse(
 	request: BrainRequest,
 	options: BrainOptions,
 	emit: (event: BrainEvent) => void,
+	journal: SessionJournal,
+	toolActions: SessionToolAction[],
 ): Promise<ProposeResult> {
 	const model = resolveModel(options);
 	if (!model) {
@@ -95,12 +146,13 @@ async function proposeResponse(
 		streamOptions.apiKey = token;
 	}
 	try {
-		const tools = await (options.createTools ?? createAgentTools)(
+		const workspaceTools = await (options.createTools ?? createAgentTools)(
 			request.context.cwd,
 		);
+		const historyTools = createHistoryTools(request.context.cwd, journal);
 		const context: Context = {
 			systemPrompt:
-				"You are dwiw, a fast natural shell agent. The router has already decided this is natural language, not a native shell command. You have workspace tools for listing, searching, reading, and exact file edits. Use them repeatedly when inspection or editing is needed, inspect files before changing them, and keep every action inside the current workspace. After tools finish, respond with exactly CHAT: <concise answer describing findings or completed work>. If the request instead needs a command to run in the user's interactive shell, respond with exactly COMMAND: <one runnable shell command>, then on the next line exactly WHY: <at most 8 words saying what the command does, lowercase, no period>. Never return COMMAND for work already completed with tools. Answer from the supplied history and last output whenever they are sufficient. The shell field is the user's actual shell and every proposed command must use its syntax. Do not ask for confirmation. Use recent conversation to resolve short follow-ups. Prefer Bun for JS/TS. No markdown, no backticks, no extra labels.",
+				"You are dwiw, a fast natural shell agent. The router has already decided this is natural language, not a native shell command. You have workspace tools for listing, searching, reading, and exact file edits. You also have session_history for older DWIW work and sdt_history for exact Superdetermine repository history; call either only when the request actually depends on prior work beyond the one recent exchange supplied. Use tools repeatedly when needed, inspect files before changing them, and keep every action inside the current workspace. After tools finish, respond with exactly CHAT: <concise answer describing findings or completed work>. If the request instead needs a command to run in the user's interactive shell, respond with exactly COMMAND: <one runnable shell command>, then on the next line exactly WHY: <at most 8 words saying what the command does, lowercase, no period>. Never return COMMAND for work already completed with tools. Answer from supplied context whenever sufficient. The shell field is the user's actual shell and every proposed command must use its syntax. Do not ask for confirmation. Prefer Bun for JS/TS. No markdown, no backticks, no extra labels.",
 			messages: [
 				{
 					role: "user",
@@ -108,7 +160,7 @@ async function proposeResponse(
 					content: `shell: ${request.context.shell ?? "sh"}\ncwd: ${request.context.cwd}\nmemory: ${(request.context.memory ?? []).join("; ")}\nconversation:\n${formatConversation(request.context.conversation)}\nhistory: ${request.context.history.join("\n")}\nlast output: ${request.context.lastOutput.slice(-4000)}\nrequest: ${request.message}`,
 				},
 			],
-			tools: tools.definitions,
+			tools: [...workspaceTools.definitions, ...historyTools.definitions],
 		};
 		let toolRounds = 0;
 		let toolCalls = 0;
@@ -152,7 +204,15 @@ async function proposeResponse(
 				} else {
 					toolCalls += 1;
 					emit(toolActivity(call));
-					result = await tools.execute(call.name, call.arguments);
+					result =
+						(await historyTools.execute(call.name, call.arguments)) ??
+						(await workspaceTools.execute(call.name, call.arguments));
+					toolActions.push({
+						name: call.name,
+						target: toolTarget(call),
+						summary: journalToolSummary(call, result),
+						isError: result.isError,
+					});
 				}
 				const toolResult: ToolResultMessage = {
 					role: "toolResult",
@@ -182,24 +242,49 @@ function toolActivity(call: ToolCall): BrainEvent {
 		search_text: "search",
 		read_file: "read",
 		replace_text: "edit",
+		session_history: "inspect",
+		sdt_history: "inspect",
 	};
-	const target =
-		call.name === "search_text"
-			? displayArgument(call.arguments.query, true)
-			: displayArgument(call.arguments.path);
 	return {
 		type: "activity",
 		id: call.id,
 		action: actionByName[call.name] ?? "tool",
 		tool: call.name,
-		target,
+		target: toolTarget(call),
 	};
+}
+
+function toolTarget(call: ToolCall): string | undefined {
+	if (call.name === "search_text" || call.name === "session_history")
+		return displayArgument(call.arguments.query, true) ?? "recent turns";
+	if (call.name === "sdt_history") {
+		const action = displayArgument(call.arguments.action);
+		const path = displayArgument(call.arguments.path);
+		return [action, path].filter(Boolean).join(" ") || undefined;
+	}
+	return displayArgument(call.arguments.path);
 }
 
 function displayArgument(value: unknown, quote = false): string | undefined {
 	if (typeof value !== "string" || value.length === 0) return undefined;
 	const compact = value.replace(/\s+/g, " ").trim().slice(0, 120);
 	return quote ? JSON.stringify(compact) : compact;
+}
+
+function journalToolSummary(
+	call: ToolCall,
+	result: AgentToolExecution,
+): string {
+	if (call.name !== "replace_text" || result.isError) return result.summary;
+	const oldText = journalValue(call.arguments.oldText);
+	const newText = journalValue(call.arguments.newText);
+	if (!oldText || newText === undefined) return result.summary;
+	return `${result.summary}: replaced ${oldText} with ${newText}`;
+}
+
+function journalValue(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	return JSON.stringify(value.replace(/\s+/g, " ").trim().slice(0, 120));
 }
 
 function formatConversation(

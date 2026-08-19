@@ -293,6 +293,8 @@ export async function runOverlay() {
 				});
 				conn.send({ result: { action: "chat" } });
 			}
+			if (conversation.length > 2)
+				conversation.splice(0, conversation.length - 2);
 			conn.close();
 		};
 		const timer = setTimeout(() => {

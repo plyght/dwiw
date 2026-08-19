@@ -109,10 +109,26 @@ target:
     ◆ read_file  package.json
     ◆ search_text  "version"
     ◆ replace_text  package.json
+    ◆ session_history  "timeout"
+    ◆ sdt_history  why src/config.ts
 
 Those lines are activity, not commands. They are never inserted into the
 editable prompt, and raw tool arguments and file contents are not printed.
 Only a final shell-command proposal can populate the prompt.
+
+Dwiw keeps exactly one recent user-and-agent exchange in the live prompt for
+short follow-ups. It also writes a compact private local session journal under
+~/.dwiw/sessions. The journal records completed requests, answers, tool
+outcomes, and bounded before/after descriptions for exact replacements. Older
+context is never loaded automatically: the agent can call session_history when a
+request depends on prior work, and can optionally call sdt_history inside an
+sdt repository when it needs exact file-change provenance. Those calls appear
+as the same minimal activity lines as every other tool call, never as shell
+commands or editable prompt contents.
+
+Native commands perform no session-history or VCS work. Ordinary AI requests
+also skip journal and sdt lookup unless the agent explicitly calls a history
+tool, keeping the normal path fast and unnoticeable.
 
 When a job needs arbitrary commands, broad code generation, a long plan, or
 many files, reach for a full agent. Claude Code and Codex remain native
@@ -175,12 +191,13 @@ signed in (default model gpt-5.6-luna), otherwise Anthropic if a key is
 present (default model claude-haiku-4-5).
 
 For an AI request, dwiw sends the provider your cwd, up to 20 recent routed
-lines, the most recent command output, recalled memory, and a small recent
-conversation window. When the agent reads or searches files, the matching
+lines, the most recent command output, recalled memory, and exactly one recent
+user-and-agent exchange. When the agent reads or searches files, the matching
 file content is also returned to the provider so it can choose the next step.
-Context and tool output are capped and common credential formats in shell
-context are redacted first, but pattern-based redaction cannot guarantee that
-every possible secret format is removed.
+Older session history and sdt provenance are sent only when the agent calls the
+corresponding tool. Context and tool output are capped and common credential
+formats in shell context are redacted first, but pattern-based redaction cannot
+guarantee that every possible secret format is removed.
 
 
 COMMANDS

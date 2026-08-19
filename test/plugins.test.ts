@@ -43,7 +43,11 @@ test("preserves useful benign shell context", async () => {
 			history: ["bun test", "curl --url https://example.com/status"],
 			lastOutput: "42 tests passed in 180ms",
 			lastExitCode: 0,
-			conversation: [{ role: "user", text: "show the latest test output" }],
+			conversation: [
+				{ role: "user", text: "explain the failure" },
+				{ role: "assistant", text: "the timeout is too short" },
+				{ role: "user", text: "show the latest test output" },
+			],
 		},
 		[],
 	);
@@ -55,7 +59,10 @@ test("preserves useful benign shell context", async () => {
 		lastOutput: "42 tests passed in 180ms",
 		lastExitCode: 0,
 		memory: [],
-		conversation: [{ role: "user", text: "show the latest test output" }],
+		conversation: [
+			{ role: "assistant", text: "the timeout is too short" },
+			{ role: "user", text: "show the latest test output" },
+		],
 	});
 });
 

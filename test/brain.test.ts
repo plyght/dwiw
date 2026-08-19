@@ -4,8 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Api, Context, Model, ToolCall } from "@earendil-works/pi-ai";
 import type { BrainOptions } from "../src/brain";
-import { createBrain, parseBrainResponse } from "../src/brain";
+import {
+	createBrain as createRuntimeBrain,
+	parseBrainResponse,
+} from "../src/brain";
 import type { BrainEvent, BrainRequest } from "../src/protocol";
+import {
+	createSessionJournal,
+	type SessionJournal,
+	type SessionTurn,
+} from "../src/session-journal";
 
 const request: BrainRequest = {
 	type: "prompt",
@@ -21,6 +29,42 @@ async function collect(brain: ReturnType<typeof createBrain>) {
 
 const model = {} as Model<Api>;
 const temporaryDirectories: string[] = [];
+
+function createBrain(options: BrainOptions = {}) {
+	return createRuntimeBrain({
+		...options,
+		createJournal:
+			options.createJournal ??
+			(async (cwd) => {
+				const turns: SessionTurn[] = [];
+				return {
+					cwd,
+					sessionId: "test",
+					path: "",
+					currentTurns: turns,
+					record: async (turn) => {
+						const entry = {
+							version: 1,
+							id: `turn-${turns.length + 1}`,
+							sessionId: "test",
+							timestamp: new Date(0).toISOString(),
+							cwd,
+							userRequest: turn.userRequest,
+							finalResponse: turn.finalResponse,
+							toolActions: turn.toolActions ?? [],
+						} satisfies SessionTurn;
+						turns.push(entry);
+						return entry;
+					},
+					search: async () => ({
+						content: "No matching session history found.",
+						count: 0,
+						truncated: false,
+					}),
+				} satisfies SessionJournal;
+			}),
+	});
+}
 
 afterEach(async () => {
 	await Promise.all(
@@ -233,7 +277,7 @@ test("runs tool calls across model rounds and exposes their real names", async (
 		{ type: "done" },
 	]);
 	expect(contexts).toHaveLength(2);
-	expect(contexts[0]?.toolNames).toEqual([]);
+	expect(contexts[0]?.toolNames).toEqual(["session_history", "sdt_history"]);
 	expect(contexts[1]?.messages.map((message) => message.role)).toEqual([
 		"user",
 		"assistant",
@@ -334,6 +378,170 @@ test("bounds tool rounds and forces a final answer", async () => {
 		type: "text",
 		text: "stopped after enough inspection",
 	});
+});
+
+test("records turns after completion and recalls them only through the tool", async () => {
+	const root = await mkdtemp(join(tmpdir(), "dwiw-session-brain-"));
+	const sessions = await mkdtemp(join(tmpdir(), "dwiw-session-files-"));
+	temporaryDirectories.push(root, sessions);
+	let journalCreations = 0;
+	let completions = 0;
+	let recalled = "";
+	const brain = createRuntimeBrain({
+		model,
+		createJournal: async (cwd) => {
+			journalCreations += 1;
+			return await createSessionJournal(cwd, {
+				sessionsDirectory: sessions,
+				sessionId: "brain-session",
+			});
+		},
+		createTools: async () => ({
+			definitions: [] as never,
+			execute: async () => ({
+				content: "unexpected workspace tool",
+				isError: true,
+				summary: "Unexpected workspace tool",
+			}),
+		}),
+		complete: (async (_model, context) => {
+			completions += 1;
+			if (completions === 1) {
+				expect(journalCreations).toBe(0);
+				return assistant([
+					{ type: "text", text: "CHAT: Changed the timeout." },
+				]);
+			}
+			if (completions === 2)
+				return assistant([
+					{
+						type: "toolCall",
+						id: "history-1",
+						name: "session_history",
+						arguments: { query: "timeout" },
+					},
+				]);
+			const result = context.messages.find(
+				(message) => message.role === "toolResult",
+			);
+			recalled =
+				result?.role === "toolResult" && result.content[0]?.type === "text"
+					? result.content[0].text
+					: "";
+			return assistant([
+				{ type: "text", text: "CHAT: I found the previous timeout change." },
+			]);
+		}) as NonNullable<BrainOptions["complete"]>,
+	});
+	const firstEvents: BrainEvent[] = [];
+	await brain.ask(
+		{
+			type: "prompt",
+			message: "change the timeout",
+			context: { cwd: root, history: [], lastOutput: "" },
+		},
+		(event) => firstEvents.push(event),
+	);
+	expect(journalCreations).toBe(1);
+	const secondEvents: BrainEvent[] = [];
+	await brain.ask(
+		{
+			type: "prompt",
+			message: "what did you do before?",
+			context: { cwd: root, history: [], lastOutput: "" },
+		},
+		(event) => secondEvents.push(event),
+	);
+	expect(recalled).toContain("change the timeout");
+	expect(recalled).toContain("Changed the timeout.");
+	expect(secondEvents).toContainEqual({
+		type: "activity",
+		id: "history-1",
+		action: "inspect",
+		tool: "session_history",
+		target: '"timeout"',
+	});
+	expect(journalCreations).toBe(1);
+	const files = await Array.fromAsync(
+		new Bun.Glob("*.jsonl").scan({ cwd: sessions, absolute: true }),
+	);
+	const stored = (await readFile(files[0] ?? "", "utf8"))
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line));
+	expect(stored).toHaveLength(2);
+	expect(stored[1]?.toolActions).toEqual([
+		{
+			name: "session_history",
+			target: '"timeout"',
+			summary: "Recalled 1 prior turn",
+			isError: false,
+		},
+	]);
+});
+
+test("journals a bounded description of exact file replacements", async () => {
+	const root = await mkdtemp(join(tmpdir(), "dwiw-journal-edit-"));
+	temporaryDirectories.push(root);
+	const recorded: Array<Parameters<SessionJournal["record"]>[0]> = [];
+	const responses = [
+		assistant([
+			{
+				type: "toolCall",
+				id: "replace-history",
+				name: "replace_text",
+				arguments: {
+					path: "config.ts",
+					oldText: "timeout = 12_000",
+					newText: "timeout = 90_000",
+				},
+			},
+		]),
+		assistant([{ type: "text", text: "CHAT: Updated the timeout." }]),
+	];
+	const brain = createBrain({
+		model,
+		complete: (async () =>
+			responses.shift() as (typeof responses)[number]) as NonNullable<
+			BrainOptions["complete"]
+		>,
+		createTools: async () => ({
+			definitions: [] as never,
+			execute: async () => ({
+				content: "Replaced exact text in config.ts.",
+				isError: false,
+				summary: "Edited config.ts",
+			}),
+		}),
+		createJournal: async (cwd) => ({
+			cwd,
+			sessionId: "edit-test",
+			path: "",
+			currentTurns: [],
+			record: async (turn) => {
+				recorded.push(turn);
+				return {} as SessionTurn;
+			},
+			search: async () => ({ content: "", count: 0, truncated: false }),
+		}),
+	});
+	await brain.ask(
+		{
+			type: "prompt",
+			message: "increase the timeout",
+			context: { cwd: root, history: [], lastOutput: "" },
+		},
+		() => undefined,
+	);
+	expect(recorded[0]?.toolActions).toEqual([
+		{
+			name: "replace_text",
+			target: "config.ts",
+			summary:
+				'Edited config.ts: replaced "timeout = 12_000" with "timeout = 90_000"',
+			isError: false,
+		},
+	]);
 });
 
 test("always terminates with done", async () => {
