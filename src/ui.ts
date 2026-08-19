@@ -1,3 +1,5 @@
+import type { ToolActivity } from "./protocol";
+
 export type ColorLevel = 0 | 1 | 2 | 3;
 
 export type EnvLike = Record<string, string | undefined>;
@@ -82,6 +84,7 @@ export type Ui = {
 	formatDestructiveProposal: (command: string) => string;
 	formatReason: (reason: string | undefined) => string;
 	formatCommandEcho: (command: string) => string;
+	formatActivity: (activity: Activity) => string;
 	formatStep: (step: Step) => string;
 	renderStepBlock: (steps: readonly Step[]) => StepBlock;
 	redrawStepBlock: (steps: readonly Step[], previousLines: number) => StepBlock;
@@ -93,6 +96,8 @@ export type Ui = {
 	truncate: (input: string, maxWidth: number) => string;
 	createSpinner: (options?: SpinnerOptions) => Spinner;
 };
+
+export type Activity = Omit<ToolActivity, "id">;
 
 const ESC = "\u001B";
 const HIDE_CURSOR = `${ESC}[?25l`;
@@ -475,6 +480,21 @@ export function createUi(
 	const muted = makePaint(level, PAINT_MUTED);
 	const accent = makePaint(level, PAINT_ACCENT);
 	const ellipsis = capabilities.unicode ? "…" : "...";
+	const formatActivity = (activity: Activity): string => {
+		const names: Record<Activity["action"], string> = {
+			read: "read_file",
+			search: "search_text",
+			list: "list_files",
+			edit: "replace_text",
+			run: "run_command",
+			inspect: "inspect",
+			tool: "tool",
+		};
+		const target = activity.target?.replace(/\s+/g, " ").trim();
+		const tool = activity.tool?.replace(/\s+/g, " ").trim();
+		const name = tool || names[activity.action];
+		return `${accent(glyphs.active)} ${name}${target ? `  ${muted(target)}` : ""}`;
+	};
 
 	const stepGlyph = (state: StepState): string => {
 		if (state === "done") return success(glyphs.success);
@@ -561,6 +581,7 @@ export function createUi(
 			return muted(`  ${glyphs.note} ${text}`);
 		},
 		formatCommandEcho: (command) => `${muted(glyphs.run)} ${command}`,
+		formatActivity,
 		formatStep,
 		renderStepBlock,
 		redrawStepBlock,
@@ -594,6 +615,7 @@ export const formatProposal = ui.formatProposal;
 export const formatDestructiveProposal = ui.formatDestructiveProposal;
 export const formatReason = ui.formatReason;
 export const formatCommandEcho = ui.formatCommandEcho;
+export const formatActivity = ui.formatActivity;
 export const formatStep = ui.formatStep;
 export const renderStepBlock = ui.renderStepBlock;
 export const redrawStepBlock = ui.redrawStepBlock;

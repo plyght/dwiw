@@ -1,5 +1,8 @@
-import { expect, test } from "bun:test";
-import type { Api, Model } from "@earendil-works/pi-ai";
+import { afterEach, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Api, Context, Model, ToolCall } from "@earendil-works/pi-ai";
 import type { BrainOptions } from "../src/brain";
 import { createBrain, parseBrainResponse } from "../src/brain";
 import type { BrainEvent, BrainRequest } from "../src/protocol";
@@ -17,11 +20,40 @@ async function collect(brain: ReturnType<typeof createBrain>) {
 }
 
 const model = {} as Model<Api>;
+const temporaryDirectories: string[] = [];
+
+afterEach(async () => {
+	await Promise.all(
+		temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true })),
+	);
+});
+
+function assistant(content: Array<{ type: "text"; text: string } | ToolCall>) {
+	return {
+		role: "assistant",
+		content,
+		api: "test",
+		provider: "test",
+		model: "test",
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		stopReason: content.some((item) => item.type === "toolCall")
+			? "toolUse"
+			: "stop",
+		timestamp: Date.now(),
+	} as Awaited<ReturnType<NonNullable<BrainOptions["complete"]>>>;
+}
 
 function completionReturning(text: string) {
-	return (async () => ({
-		content: [{ type: "text", text }],
-	})) as unknown as NonNullable<BrainOptions["complete"]>;
+	return (async () => assistant([{ type: "text", text }])) as NonNullable<
+		BrainOptions["complete"]
+	>;
 }
 
 function expectFailure(events: BrainEvent[], message: string) {
@@ -149,6 +181,159 @@ test("emits a proposal only for a valid command response", async () => {
 		},
 		{ type: "done" },
 	]);
+});
+
+test("runs tool calls across model rounds and exposes their real names", async () => {
+	const contexts: Array<{
+		messages: Context["messages"];
+		toolNames: string[];
+	}> = [];
+	const responses = [
+		assistant([
+			{
+				type: "toolCall",
+				id: "call-1",
+				name: "read_file",
+				arguments: { path: "package.json" },
+			},
+		]),
+		assistant([{ type: "text", text: "CHAT: this is the dwiw repo" }]),
+	];
+	const events = await collect(
+		createBrain({
+			model,
+			complete: (async (_model, context) => {
+				contexts.push({
+					messages: structuredClone(context.messages),
+					toolNames: context.tools?.map((tool) => tool.name) ?? [],
+				});
+				const response = responses.shift();
+				if (!response) throw new Error("unexpected completion");
+				return response;
+			}) as NonNullable<BrainOptions["complete"]>,
+			createTools: async () => ({
+				definitions: [] as never,
+				execute: async () => ({
+					content: '{"name":"dwiw"}',
+					isError: false,
+					summary: "Read package.json",
+				}),
+			}),
+		}),
+	);
+	expect(events).toEqual([
+		{
+			type: "activity",
+			id: "call-1",
+			action: "read",
+			tool: "read_file",
+			target: "package.json",
+		},
+		{ type: "text", text: "this is the dwiw repo" },
+		{ type: "done" },
+	]);
+	expect(contexts).toHaveLength(2);
+	expect(contexts[0]?.toolNames).toEqual([]);
+	expect(contexts[1]?.messages.map((message) => message.role)).toEqual([
+		"user",
+		"assistant",
+		"toolResult",
+	]);
+	expect(contexts[1]?.messages[2]).toMatchObject({
+		role: "toolResult",
+		toolCallId: "call-1",
+		toolName: "read_file",
+		isError: false,
+	});
+});
+
+test("edits a workspace file and then returns a normal answer", async () => {
+	const root = await mkdtemp(join(tmpdir(), "dwiw-brain-"));
+	temporaryDirectories.push(root);
+	const path = join(root, "answer.txt");
+	await writeFile(path, "answer: 41\n");
+	const responses = [
+		assistant([
+			{
+				type: "toolCall",
+				id: "edit-1",
+				name: "replace_text",
+				arguments: {
+					path: "answer.txt",
+					oldText: "41",
+					newText: "42",
+				},
+			},
+		]),
+		assistant([{ type: "text", text: "CHAT: Updated answer.txt to 42." }]),
+	];
+	const events: BrainEvent[] = [];
+	await createBrain({
+		model,
+		complete: (async () => {
+			const response = responses.shift();
+			if (!response) throw new Error("unexpected completion");
+			return response;
+		}) as NonNullable<BrainOptions["complete"]>,
+	}).ask(
+		{
+			type: "prompt",
+			message: "change the answer to 42",
+			context: { cwd: root, history: [], lastOutput: "" },
+		},
+		(event) => events.push(event),
+	);
+	expect(await readFile(path, "utf8")).toBe("answer: 42\n");
+	expect(events.some((event) => event.type === "proposal")).toBe(false);
+	expect(events).toContainEqual({
+		type: "activity",
+		id: "edit-1",
+		action: "edit",
+		tool: "replace_text",
+		target: "answer.txt",
+	});
+	expect(events).toContainEqual({
+		type: "text",
+		text: "Updated answer.txt to 42.",
+	});
+});
+
+test("bounds tool rounds and forces a final answer", async () => {
+	let calls = 0;
+	const events = await collect(
+		createBrain({
+			model,
+			complete: (async (_model, context) => {
+				calls += 1;
+				if (!context.tools)
+					return assistant([
+						{ type: "text", text: "CHAT: stopped after enough inspection" },
+					]);
+				return assistant([
+					{
+						type: "toolCall",
+						id: `list-${calls}`,
+						name: "list_files",
+						arguments: {},
+					},
+				]);
+			}) as NonNullable<BrainOptions["complete"]>,
+			createTools: async () => ({
+				definitions: [] as never,
+				execute: async () => ({
+					content: "file.txt",
+					isError: false,
+					summary: "Listed 1 file",
+				}),
+			}),
+		}),
+	);
+	expect(calls).toBe(6);
+	expect(events.filter((event) => event.type === "activity")).toHaveLength(5);
+	expect(events).toContainEqual({
+		type: "text",
+		text: "stopped after enough inspection",
+	});
 });
 
 test("always terminates with done", async () => {

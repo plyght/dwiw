@@ -1,7 +1,17 @@
-import type { Api, Model } from "@earendil-works/pi-ai";
+import type {
+	Api,
+	Context,
+	Model,
+	ToolCall,
+	ToolResultMessage,
+} from "@earendil-works/pi-ai";
 import { completeSimple, getModel } from "@earendil-works/pi-ai/compat";
+import { type AgentToolExecution, createAgentTools } from "./agent-tools";
 import { getCodexToken } from "./auth";
-import type { BrainEvent, BrainRequest } from "./protocol";
+import type { BrainEvent, BrainRequest, ToolActivityAction } from "./protocol";
+
+const MAX_TOOL_ROUNDS = 5;
+const MAX_TOOL_CALLS = 8;
 
 export type Brain = {
 	ask: (
@@ -15,6 +25,7 @@ export type BrainOptions = {
 	model?: Model<Api> | string;
 	complete?: typeof completeSimple;
 	getToken?: typeof getCodexToken;
+	createTools?: typeof createAgentTools;
 };
 
 type ProposeResult =
@@ -25,7 +36,7 @@ type ProposeResult =
 export function createBrain(options: BrainOptions = {}): Brain {
 	return {
 		async ask(request, emit) {
-			const response = await proposeResponse(request, options);
+			const response = await proposeResponse(request, options, emit);
 			if (response.kind === "chat") emit({ type: "text", text: response.text });
 			else if (response.kind === "error")
 				emit({ type: "error", message: response.message });
@@ -43,6 +54,7 @@ export function createBrain(options: BrainOptions = {}): Brain {
 async function proposeResponse(
 	request: BrainRequest,
 	options: BrainOptions,
+	emit: (event: BrainEvent) => void,
 ): Promise<ProposeResult> {
 	const model = resolveModel(options);
 	if (!model) {
@@ -62,7 +74,7 @@ async function proposeResponse(
 		apiKey?: string;
 		reasoning: "minimal" | "low" | "medium" | "high" | "xhigh";
 	} = {
-		maxTokens: 300,
+		maxTokens: 800,
 		reasoning: "minimal",
 	};
 	if (options.provider === "openai-codex") {
@@ -83,38 +95,111 @@ async function proposeResponse(
 		streamOptions.apiKey = token;
 	}
 	try {
-		const response = await (options.complete ?? completeSimple)(
-			model,
-			{
-				systemPrompt:
-					"You are dwiw, a fast natural shell brain. The router has already decided this is natural language, not a native shell command. Decide the best response type. If the user wants conversation, explanation, or advice, respond with exactly: CHAT: <short natural reply>. If the user wants the computer to do or check something through the shell, respond with exactly: COMMAND: <one runnable shell command>, then on the next line exactly: WHY: <at most 8 words saying what the command does, lowercase, no period>. The WHY line is shown dimly under the command so the user can tell at a glance whether you understood them; make it about intent, not syntax, and never restate the command itself. Answer from the context you were given whenever it is already sufficient: the 'history' and 'last output' blocks above are the user's real session, so questions like 'what did I just run', 'what was that error', or 'what did that print' must be answered with CHAT quoting the relevant line, never by proposing a command that re-derives it. Only reach for COMMAND when the answer genuinely requires running something. The 'shell' field above is the user's actual shell and your command MUST be valid syntax for exactly that shell — fish is not POSIX: it has no 'export VAR=x' (use 'set -x VAR x'), no '$(...)' preferred form (use '(...)'), no '&&'/'||' in older versions (use 'and'/'or'), no 'history N', and no bash-style redirects like '2>&1' (use '2>&1' only where fish supports it). When in doubt for fish, prefer a plain external command over a shell builtin. Do not ask for confirmation, just produce the command. Use the conversation so far to resolve follow-ups like 'yes do it' or 'yes check' into the concrete COMMAND that was being discussed. It has internet and standard tools; assume named tools are installed. Prefer Bun for JS/TS. No markdown, no backticks, no extra labels.",
-				messages: [
-					{
-						role: "user",
-						timestamp: Date.now(),
-						content: `shell: ${request.context.shell ?? "sh"}\ncwd: ${request.context.cwd}\nmemory: ${(request.context.memory ?? []).join("; ")}\nconversation:\n${formatConversation(request.context.conversation)}\nhistory: ${request.context.history.join("\n")}\nlast output: ${request.context.lastOutput.slice(-4000)}\nrequest: ${request.message}`,
-					},
-				],
-			},
-			streamOptions,
+		const tools = await (options.createTools ?? createAgentTools)(
+			request.context.cwd,
 		);
-		const text = response.content
-			.filter((item) => item.type === "text")
-			.map((item) => item.text)
-			.join("")
-			.trim();
-		const parsed = parseBrainResponse(text);
-		if (parsed) return parsed;
-		return {
-			kind: "error" as const,
-			message: "model returned an invalid response",
+		const context: Context = {
+			systemPrompt:
+				"You are dwiw, a fast natural shell agent. The router has already decided this is natural language, not a native shell command. You have workspace tools for listing, searching, reading, and exact file edits. Use them repeatedly when inspection or editing is needed, inspect files before changing them, and keep every action inside the current workspace. After tools finish, respond with exactly CHAT: <concise answer describing findings or completed work>. If the request instead needs a command to run in the user's interactive shell, respond with exactly COMMAND: <one runnable shell command>, then on the next line exactly WHY: <at most 8 words saying what the command does, lowercase, no period>. Never return COMMAND for work already completed with tools. Answer from the supplied history and last output whenever they are sufficient. The shell field is the user's actual shell and every proposed command must use its syntax. Do not ask for confirmation. Use recent conversation to resolve short follow-ups. Prefer Bun for JS/TS. No markdown, no backticks, no extra labels.",
+			messages: [
+				{
+					role: "user",
+					timestamp: Date.now(),
+					content: `shell: ${request.context.shell ?? "sh"}\ncwd: ${request.context.cwd}\nmemory: ${(request.context.memory ?? []).join("; ")}\nconversation:\n${formatConversation(request.context.conversation)}\nhistory: ${request.context.history.join("\n")}\nlast output: ${request.context.lastOutput.slice(-4000)}\nrequest: ${request.message}`,
+				},
+			],
+			tools: tools.definitions,
 		};
+		let toolRounds = 0;
+		let toolCalls = 0;
+		while (true) {
+			const response = await (options.complete ?? completeSimple)(
+				model,
+				context,
+				streamOptions,
+			);
+			const calls = response.content.filter(
+				(item): item is ToolCall => item.type === "toolCall",
+			);
+			if (calls.length === 0) {
+				const text = response.content
+					.filter((item) => item.type === "text")
+					.map((item) => item.text)
+					.join("")
+					.trim();
+				const parsed = parseBrainResponse(text);
+				if (parsed) return parsed;
+				return {
+					kind: "error" as const,
+					message: "model returned an invalid response",
+				};
+			}
+			if (!context.tools)
+				return {
+					kind: "error" as const,
+					message: "model requested another tool after reaching the limit",
+				};
+			context.messages.push(response);
+			toolRounds += 1;
+			for (const call of calls) {
+				let result: AgentToolExecution;
+				if (toolCalls >= MAX_TOOL_CALLS) {
+					result = {
+						content: "Error: tool call limit reached",
+						isError: true,
+						summary: "Tool call limit reached",
+					};
+				} else {
+					toolCalls += 1;
+					emit(toolActivity(call));
+					result = await tools.execute(call.name, call.arguments);
+				}
+				const toolResult: ToolResultMessage = {
+					role: "toolResult",
+					toolCallId: call.id,
+					toolName: call.name,
+					content: [{ type: "text", text: result.content }],
+					details: { summary: result.summary },
+					isError: result.isError,
+					timestamp: Date.now(),
+				};
+				context.messages.push(toolResult);
+			}
+			if (toolRounds >= MAX_TOOL_ROUNDS || toolCalls >= MAX_TOOL_CALLS)
+				context.tools = undefined;
+		}
 	} catch (error) {
 		return {
 			kind: "error" as const,
 			message: `brain error: ${error instanceof Error ? error.message : String(error)}`,
 		};
 	}
+}
+
+function toolActivity(call: ToolCall): BrainEvent {
+	const actionByName: Record<string, ToolActivityAction> = {
+		list_files: "list",
+		search_text: "search",
+		read_file: "read",
+		replace_text: "edit",
+	};
+	const target =
+		call.name === "search_text"
+			? displayArgument(call.arguments.query, true)
+			: displayArgument(call.arguments.path);
+	return {
+		type: "activity",
+		id: call.id,
+		action: actionByName[call.name] ?? "tool",
+		tool: call.name,
+		target,
+	};
+}
+
+function displayArgument(value: unknown, quote = false): string | undefined {
+	if (typeof value !== "string" || value.length === 0) return undefined;
+	const compact = value.replace(/\s+/g, " ").trim().slice(0, 120);
+	return quote ? JSON.stringify(compact) : compact;
 }
 
 function formatConversation(

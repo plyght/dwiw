@@ -11,13 +11,15 @@ switch into. You type a line and press Enter, the same as you always have.
 
     ls src                      runs, instantly, as a command
     fix the last failure        becomes a command proposal
+    what does this repo do      inspects files, then answers
 
 That is the whole interface. dwiw looks at the line and decides. A command
-runs as a command. By default, a request turns into a shell command sitting
-on your prompt, which you can edit or delete before it runs. You can configure
-dwiw to run safe proposals immediately instead.
+runs as a command. A request may return an answer, inspect or edit workspace
+files, or produce a shell command sitting on your prompt, which you can edit
+or delete before it runs. You can configure dwiw to run safe proposals
+immediately instead.
 
-One line in, one runnable command out. Press Enter.
+One line in, one finished result out. Press Enter.
 
 Other overlays make you mark your intent. Butterfish, for example, needs
 you to start a prompt with a capital letter. That is a small tax, but you
@@ -83,6 +85,8 @@ interactive terminal and exits with an explanation otherwise.
     ls src
     fix the last failure
     what is eating port 3000
+    what does this repo do
+    change the version in package.json to 0.2.0
     git log --oneline -5
 
 By default, requests arrive as a proposal on your prompt. Accept it, edit it,
@@ -90,17 +94,29 @@ or clear the line. Set autoRun to true to run proposals immediately unless a
 safety setting requires review.
 
 
-DWIW IS NOT AN AGENT
+DWIW IS A BOUNDED AGENT
 
-It does not want to be. There is no task loop, no plan, no autonomous
-multi-step session, and no background work to check on later. You ask for
-one thing and get one command or a short answer. Recent in-session context
-can resolve a brief follow-up.
+Dwiw can take several foreground steps inside one request. It can list files,
+search text, read UTF-8 files, and make one exact replacement at a time. These
+tools are restricted to the current workspace, reject symlink escapes, cap
+their output, and stop after a bounded number of calls. There is no arbitrary
+shell tool, autonomous background task, or work to check on later.
 
-That covers most of what you actually type at a shell. When it does not --
-when the job really needs a plan and several steps -- reach for a real
-agent. Claude Code and Codex are good at that, and dwiw stays out of the
-way:
+Every tool call is visible above the prompt with its real name and a concise
+target:
+
+    ◆ list_files
+    ◆ read_file  package.json
+    ◆ search_text  "version"
+    ◆ replace_text  package.json
+
+Those lines are activity, not commands. They are never inserted into the
+editable prompt, and raw tool arguments and file contents are not printed.
+Only a final shell-command proposal can populate the prompt.
+
+When a job needs arbitrary commands, broad code generation, a long plan, or
+many files, reach for a full agent. Claude Code and Codex remain native
+commands and dwiw stays out of the way:
 
     claude fix the failing integration tests
     codex refactor this module
@@ -160,9 +176,11 @@ present (default model claude-haiku-4-5).
 
 For an AI request, dwiw sends the provider your cwd, up to 20 recent routed
 lines, the most recent command output, recalled memory, and a small recent
-conversation window. Context is capped and common credential formats are
-redacted first, but pattern-based redaction cannot guarantee that every
-possible secret format is removed.
+conversation window. When the agent reads or searches files, the matching
+file content is also returned to the provider so it can choose the next step.
+Context and tool output are capped and common credential formats in shell
+context are redacted first, but pattern-based redaction cannot guarantee that
+every possible secret format is removed.
 
 
 COMMANDS

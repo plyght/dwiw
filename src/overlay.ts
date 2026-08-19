@@ -13,6 +13,7 @@ import { openPty, openTtyPath, readPtySize, resizePty } from "./pty";
 import { createResolutionTable } from "./resolution";
 import { routeLine } from "./router";
 import {
+	formatActivity,
 	formatError,
 	formatNote,
 	formatReason,
@@ -24,7 +25,7 @@ export type ShellName = "fish" | "zsh" | "bash";
 
 export const SUPPORTED_SHELLS: readonly ShellName[] = ["fish", "zsh", "bash"];
 
-export const ASK_TIMEOUT_MS = Number(Bun.env.DWIW_TIMEOUT_MS) || 12000;
+export const ASK_TIMEOUT_MS = Number(Bun.env.DWIW_TIMEOUT_MS) || 90000;
 
 const INTEGRATIONS: Record<ShellName, { file: string; source: string }> = {
 	fish: { file: "integration.fish", source: FISH_INTEGRATION },
@@ -309,6 +310,9 @@ export async function runOverlay() {
 				if (event.type === "text") {
 					chatText += event.text;
 					conn.send({ out: event.text });
+				}
+				if (event.type === "activity") {
+					conn.send({ out: `${formatActivity(event)}\n` });
 				}
 				if (event.type === "proposal") {
 					rawProposal = event.command;

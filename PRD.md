@@ -11,7 +11,7 @@
 Today you either use a shell (fast, native, no intelligence) or an AI tool (intelligent, but a separate mode/app/prefix you opt into). `dwiw` collapses them into **one input line**:
 
 - Type `ls`, `git status`, `z foo` → resolves and execs **natively, instantly, model never consulted.**
-- Type `Summarize the big files here` or `why did that fail?` → routed to an AI brain that proposes one command or returns a short answer.
+- Type `Summarize the big files here` or `why did that fail?` → routed to an AI brain that may inspect or edit workspace files before returning an answer or proposing one command.
 - **No mode switch. No mandatory prefix. No perceptible latency on real commands.**
 
 The non-negotiable property: **it must feel exactly like your normal shell.** Any design that taxes ordinary commands with inference, startup cost, or a ritual prefix is rejected.
@@ -33,14 +33,14 @@ We surveyed 8 existing implementations (butterfish, nl-sh, aichat, shell_gpt, op
 | **Foundation** | Shell-agnostic **PTY overlay** (butterfish technique). NOT a fish fork, NOT a from-scratch shell. Wraps the user's existing shell. |
 | **Language** | **Bun/TypeScript** primary (overlay + brain, one repo, fits Bun-only rule, pi integration). **Plain C** as a *surgical* escape hatch for the low-level PTY / hot-path inner loop — only if profiling shows Bun adds perceptible latency. Start pure Bun. |
 | **Router** | **Deterministic, no ML model.** Capitalization (natural prior) + in-process capability resolution + word-list scoring + keyword lists. Microsecond hashset lookups. |
-| **Brain** | Own Bun process using `pi-ai` for one-shot model calls, over stdio JSON-RPC. Not the opaque `pi` CLI. |
+| **Brain** | Own Bun process using `pi-ai` for bounded tool-call loops, over stdio JSON-RPC. Not the opaque `pi` CLI. |
 | **Models** | **Cloud-first in v1** (configurable provider/model, sensible default). Local-first + auto-escalation = later milestone. |
-| **Brain behavior** | **One-shot only.** Return one editable command or a short answer, then stop. |
+| **Brain behavior** | **One request, bounded foreground loop.** List, search, read, and exactly edit workspace files across at most five tool rounds and eight calls, then return one editable command or a short answer. |
 | **Proposal UX** | **Inline-populate by default** (butterfish style), with configurable automatic execution. |
 | **Onboarding** | A short first-run terminal flow selects proposal behavior and model provider. `dwiw setup` reruns the same flow with current choices preselected. Non-interactive launches never block on setup. |
 | **Execution** | AI-proposed commands are **populated into the editable prompt by default**. Users may enable `autoRun` to submit non-guarded proposals automatically. Commands run in the user's real shell session (cwd/env/history persist). |
 | **Interaction** | Requests resolve **foreground**. Recent in-session context may resolve a brief follow-up, but there are no autonomous tasks or background jobs. |
-| **Safety** | **Human-controlled by default.** Destructive-guard warnings and full confirmation force editable review even when `autoRun` is enabled. OS sandboxing deferred. |
+| **Safety** | **Workspace-bounded tools plus human-controlled shell proposals.** Native file tools reject paths and symlinks outside cwd, cap reads/results, and require a unique exact match for atomic edits. Destructive-guard warnings and full confirmation force shell proposals into editable review even when `autoRun` is enabled. OS sandboxing deferred. |
 | **Context** | **Inject redacted shell context** (recent history + last command output) into the brain. dwiw retains a small amount of recent in-session conversation context. |
 | **Plugins** | **Full public plugin system in v1** (API + loader + docs), built on pi's extension mechanism. Native plugins dogfood the same API. |
 | **v1 built-ins** | Shell-context injection, Memory. |
@@ -70,11 +70,12 @@ We surveyed 8 existing implementations (butterfish, nl-sh, aichat, shell_gpt, op
 └────────────────────┼───────────────────────────────────────────┘
                      ▼
 ┌──────────────────────────────────────────────────────────────┐
-│  dwiw BRAIN  (Bun; one-shot pi-ai client)                     │
+│  dwiw BRAIN  (Bun; bounded pi-ai tool loop)                   │
 │  • pi-ai          → multi-provider LLM client (cloud v1)       │
+│  • workspace      → list, search, read, exact replacement      │
 │  • PLUGIN HOST    → loads native + third-party plugins         │
 │       native: shell-context, memory                            │
-│  • returns: one proposed command | short text                  │
+│  • returns: visible tool activity + command | short text       │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -112,17 +113,18 @@ When the first token resolves, dwiw treats the line as a command. This favors na
 
 A long-lived Bun process, spawned once by the overlay, addressed over stdio JSON-RPC.
 
-- **Composition:** import `@earendil-works/pi-ai` for a one-shot, multi-provider model call. We control the prompt and model choice — not a black-box CLI.
-- **Protocol:** JSON lines. Overlay → brain: `{ type: "prompt", message, context }`. Brain → overlay: events (`proposal`, `text`, `error`, `done`).
+- **Composition:** import `@earendil-works/pi-ai` for multi-provider model calls and native tool continuations. We control the prompt, tools, limits, and model choice — not a black-box CLI.
+- **Protocol:** JSON lines. Overlay → brain: `{ type: "prompt", message, context }`. Brain → overlay: events (`activity`, `proposal`, `text`, `error`, `done`).
 - **Models:** cloud-first, provider-agnostic via pi-ai. Configurable; ship a sensible default. **Local + tiering is deferred (cloud-first now), designed-for** — model is chosen per request, so escalation is a later policy layer, not a rearchitecture.
 - **Execution of proposals:** populate the editable line and wait by default. With `autoRun` enabled, non-guarded proposals are submitted automatically. Commands execute in the **real shell session**, so cwd/env/history persist. No detached subprocess with its own state.
+- **Workspace tools:** `list_files`, `search_text`, `read_file`, and `replace_text` execute locally inside cwd. Tool calls and their concise targets are visible as activity lines, never shell-command echoes. Tool results remain internal to the loop and are sent back to the configured model provider.
 - **Safety:** `destructiveGuard` and `confirmAll` force proposals into editable review even when `autoRun` is enabled. Optional: a **destructive-guard** warning for `rm -rf`/`dd`/force-push/redirects and full review mode. No OS sandbox in v1.
 
 ---
 
 ## 6. Interaction depth
 
-Every request is one-shot and foreground. The brain returns one editable command or a short answer, then stops. It does not execute tools, edit files, manage plans, or create background jobs. Recent in-session context may resolve a brief corrective follow-up without turning dwiw into an autonomous agent.
+Every request is foreground and bounded to five tool rounds and eight total calls before a tools-disabled final synthesis. The brain can inspect and exactly edit files within cwd, then returns one editable command or a short answer. It does not execute arbitrary shell commands, manage long plans, or create background jobs. Recent in-session context may resolve a brief corrective follow-up without creating an autonomous session.
 
 ---
 
@@ -145,7 +147,7 @@ Built on dwiw's small shell-oriented ESM interface. Plugins can inject context, 
 - PTY overlay wrapping the user's shell (fish first; zsh/bash).
 - Deterministic router (capitalization + resolution table + word-list scoring + keyword lists), with one-key correction.
 - Brain process composed from pi packages; cloud model (configurable).
-- One-shot command proposal with **inline-populate UX**.
+- Bounded workspace-tool loop plus command proposals with **inline-populate UX**.
 - Editable proposal by default, with configurable automatic execution for non-guarded proposals; execution occurs in the real shell session.
 - Shell-context injection + memory (native plugins).
 - Public plugin API + loader + docs.
@@ -168,7 +170,7 @@ No fixed phases, no timeline. These are hard dependencies; sequence them however
 - The **deterministic router** needs the shell binding's native resolver + the overlay's `$PATH` resolution table.
 - The **brain adapter** maps provider responses to `proposal`/`text`/`error` events and isolates pi API churn.
 - **Native plugins** (shell-context, memory) are built as internal modules first; the **public plugin contract** is frozen and published only after they reveal what the API needs.
-- **Brief follow-up context** layers on once one-shot proposal + real-shell execution work.
+- **Brief follow-up context** layers on once bounded tool calls + real-shell proposal execution work.
 - **Deferred items** (§8) attach later without rearchitecture.
 
 The single thing worth doing *first*, because it de-risks the core assumption, is the **overlay spike**: prove `$SHELL` wraps with no perceptible latency (vim/ssh/job-control intact). Everything else is dependency-ordered, not time-boxed.
@@ -177,7 +179,7 @@ The single thing worth doing *first*, because it de-risks the core assumption, i
 
 ## 9.5 Build vs. assemble
 
-`pi-ai` provides model discovery, provider clients, and Codex OAuth. dwiw owns the long-lived JSON-lines sidecar, one-shot prompt contract, provider failure handling, shell context, proposal parsing, and plugin API. The dependency is pinned exactly and isolated behind the brain adapter.
+`pi-ai` provides model discovery, provider clients, tool-call types, and Codex OAuth. dwiw owns the long-lived JSON-lines sidecar, bounded continuation loop, workspace tool execution, provider failure handling, shell context, proposal parsing, and plugin API. The dependency is pinned exactly and isolated behind the brain adapter.
 
 The PTY overlay, deterministic router, shell integrations, resolution policy, editable-proposal behavior, context redaction, and memory policy are pi-independent.
 
