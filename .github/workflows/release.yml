@@ -57,7 +57,12 @@ jobs:
   verify:
     needs: check-version
     if: needs.check-version.outputs.should_release == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -69,9 +74,6 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
-
-      - name: Install supported shells
-        run: sudo apt-get update && sudo apt-get install -y fish zsh
 
       - name: Check
         run: bun run check
