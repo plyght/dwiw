@@ -18,6 +18,35 @@ __dwiw_record_history() {
 __dwiw_accept() { bind '"\C-j": accept-line' 2>/dev/null; }
 __dwiw_hold() { bind '"\C-j": abort' 2>/dev/null; }
 
+__dwiw_should_route_resolved() {
+    local line=$1
+    local first=$2
+    case $first in
+        at | clear | date | diff | file | find | free | grep | head | history | install | join | kill | last | less | look | make | more | open | patch | read | say | screen | script | set | sleep | sort | split | test | time | top | touch | type | watch | which | who | what | why | how | where | when | yes) ;;
+        *) return 1 ;;
+    esac
+    local rest=${line#"$first"}
+    rest=${rest#"${rest%%[![:space:]]*}"}
+    if [ -z "$rest" ]; then
+        return 1
+    fi
+    local second=${rest%%[[:space:]]*}
+    case $second in
+        -* | /* | ./* | ../* | '~'* | \"* | \'* | *.*)
+            return 1
+            ;;
+    esac
+    case $rest in
+        *' -'* | *' /'* | *' ./'* | *' ../'* | *\'* | *\"*)
+            return 1
+            ;;
+    esac
+    if [ "$line" = "who am i" ]; then
+        return 1
+    fi
+    return 0
+}
+
 __dwiw_precmd() {
     local code=$?
     printf '\e]133;D;%s\a' "$code"
@@ -83,11 +112,11 @@ __dwiw_on_enter() {
     local trimmed=${line#"${line%%[![:space:]]*}"}
     local first=${trimmed%%[[:space:]]*}
     case $first in
-        for | while | until | if | then | elif | else | fi | do | done | case | esac | function | select | time | coproc | return | break | continue | '{' | '}' | '!' | '('* | '[['*)
+        for | while | until | if | then | elif | else | fi | do | done | case | esac | function | select | coproc | return | break | continue | '{' | '}' | '!' | '('* | '[['*)
             return 0
             ;;
     esac
-    if type -t -- "$first" >/dev/null; then
+    if type -t -- "$first" >/dev/null && ! __dwiw_should_route_resolved "$trimmed" "$first"; then
         return 0
     fi
     local out

@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import {
 	buildBashRcFile,
 	buildShellLaunch,
@@ -10,6 +11,105 @@ import {
 } from "../src/overlay";
 
 const DIR = "/home/u/.dwiw";
+const SOURCE_DIR = join(import.meta.dir, "..", "src");
+const collisionHeads = [
+	"at",
+	"clear",
+	"date",
+	"diff",
+	"file",
+	"find",
+	"free",
+	"grep",
+	"head",
+	"history",
+	"install",
+	"join",
+	"kill",
+	"last",
+	"less",
+	"look",
+	"make",
+	"more",
+	"open",
+	"patch",
+	"read",
+	"say",
+	"screen",
+	"script",
+	"set",
+	"sleep",
+	"sort",
+	"split",
+	"test",
+	"time",
+	"top",
+	"touch",
+	"type",
+	"watch",
+	"which",
+	"who",
+	"what",
+	"why",
+	"how",
+	"where",
+	"when",
+	"yes",
+] as const;
+
+const resolvedRoutingCases = [
+	...collisionHeads.map(
+		(first) => [`${first} this for me`, first, true] as const,
+	),
+	["what does this repo do?", "what", true],
+	["what does this repo do", "what", true],
+	["make the linter work", "make", true],
+	["find the bug", "find", true],
+	["find why the build is failing", "find", true],
+	["say what this function does", "say", true],
+	["test whether login still works", "test", true],
+	["time how long the router takes", "time", true],
+	["watch what happens when the test runs", "watch", true],
+	["head over to the config and fix it", "head", true],
+	["last time this worked what changed?", "last", true],
+	["which file should I edit?", "which", true],
+	["who am i?", "who", true],
+	["what ./file.c", "what", false],
+	["what -s file.c", "what", false],
+	["make build", "make", true],
+	["find . -name 'file?'", "find", false],
+	["open README.txt", "open", false],
+	["say 'build finished'", "say", false],
+	["test -d src", "test", false],
+	["time bun run check", "time", true],
+	["watch -n 2 ps aux", "watch", false],
+	["head -n 20 README.txt", "head", false],
+	["last -10", "last", false],
+	["which bun", "which", true],
+	["who am i", "who", false],
+] as const;
+
+for (const shell of ["bash", "zsh", "fish"] as const) {
+	describe(`${shell} resolved-command routing`, () => {
+		const executable = Bun.which(shell);
+		for (const [line, first, shouldRoute] of resolvedRoutingCases) {
+			test.skipIf(!executable)(
+				`${line} ${shouldRoute ? "routes" : "runs"}`,
+				async () => {
+					const integration = join(SOURCE_DIR, `integration.${shell}`);
+					const invoke = `source ${shQuote(integration)}; __dwiw_should_route_resolved ${shQuote(line)} ${shQuote(first)}`;
+					const process = Bun.spawn([executable ?? shell, "-c", invoke], {
+						env: { ...Bun.env, DWIW_EXEC: "/usr/bin/true" },
+						stdout: "ignore",
+						stderr: "ignore",
+					});
+					const exitCode = await process.exited;
+					expect(exitCode).toBe(shouldRoute ? 0 : 1);
+				},
+			);
+		}
+	});
+}
 
 test("supported shells are fish, zsh and bash", () => {
 	expect([...SUPPORTED_SHELLS]).toEqual(["fish", "zsh", "bash"]);

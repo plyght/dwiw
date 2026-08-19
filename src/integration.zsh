@@ -13,6 +13,35 @@ __dwiw_record_history() {
     fi
 }
 
+__dwiw_should_route_resolved() {
+    local line=$1
+    local first=$2
+    case $first in
+        at|clear|date|diff|file|find|free|grep|head|history|install|join|kill|last|less|look|make|more|open|patch|read|say|screen|script|set|sleep|sort|split|test|time|top|touch|type|watch|which|who|what|why|how|where|when|yes) ;;
+        *) return 1 ;;
+    esac
+    local rest=${line#"$first"}
+    rest=${rest#"${rest%%[![:space:]]*}"}
+    if [[ -z $rest ]]; then
+        return 1
+    fi
+    local second=${rest%%[[:space:]]*}
+    case $second in
+        -*|/*|./*|../*|'~'*|\"*|\'*|*.*)
+            return 1
+            ;;
+    esac
+    case $rest in
+        *' -'*|*' /'*|*' ./'*|*' ../'*|*\'*|*\"*)
+            return 1
+            ;;
+    esac
+    if [[ $line == 'who am i' ]]; then
+        return 1
+    fi
+    return 0
+}
+
 __dwiw_on_enter() {
     emulate -L zsh
     local line=$BUFFER
@@ -28,12 +57,12 @@ __dwiw_on_enter() {
     words=(${(z)line})
     local first=$words[1]
     case $first in
-        for|while|until|if|then|elif|else|fi|do|done|case|esac|function|select|repeat|coproc|time|return|break|continue|'{'|'}'|'!'|'('*|'[['*)
+        for|while|until|if|then|elif|else|fi|do|done|case|esac|function|select|repeat|coproc|return|break|continue|'{'|'}'|'!'|'('*|'[['*)
             zle accept-line
             return
             ;;
     esac
-    if command -v -- "$first" >/dev/null 2>&1; then
+    if command -v -- "$first" >/dev/null 2>&1 && ! __dwiw_should_route_resolved "$line" "$first"; then
         zle accept-line
         return
     fi

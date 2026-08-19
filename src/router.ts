@@ -397,6 +397,44 @@ const REQUEST_VERBS = new Set([
 	"write",
 ]);
 
+const PROSE_COLLISION_HEADS = new Set([
+	"at",
+	"clear",
+	"date",
+	"diff",
+	"file",
+	"find",
+	"free",
+	"grep",
+	"head",
+	"history",
+	"install",
+	"join",
+	"kill",
+	"last",
+	"less",
+	"look",
+	"make",
+	"more",
+	"open",
+	"patch",
+	"read",
+	"say",
+	"screen",
+	"script",
+	"set",
+	"sleep",
+	"sort",
+	"split",
+	"test",
+	"time",
+	"top",
+	"touch",
+	"type",
+	"watch",
+	"yes",
+]);
+
 const OPERATOR = /^(\||\|\||&&|;|&|>|>>|<|<<|2>|2>&1|>&)$/;
 const INLINE_OPERATOR =
 	/(\s\|\s|\s\|\|\s|\s&&\s|\s>>?\s|\s<\s|2>&1|;\s|\$\(|`)/;
@@ -450,13 +488,22 @@ export function routeLine(
 	if (hasUnbalancedQuote(trimmed))
 		return { kind: "passthrough", line, reason: "open-quote" };
 
-	if (firstResolved)
-		return { kind: "command", line: trimmed, reason: "resolved-command" };
-
 	if (isSelfEvidentShell(trimmed, tokens))
 		return { kind: "command", line: trimmed, reason: "shell-syntax" };
 
 	const score = scoreLine(trimmed, tokens);
+
+	if (firstResolved) {
+		if (
+			isProseCollisionHead(head) &&
+			!isResolvedLookupCommand(head, tokens, trimmed) &&
+			!hasStrongShellOperand(tokens) &&
+			score.prose >= PROSE_FLOOR &&
+			score.prose >= score.command + INTENT_MARGIN
+		)
+			return { kind: "intent", line: trimmed, reason: "resolved-prose" };
+		return { kind: "command", line: trimmed, reason: "resolved-command" };
+	}
 
 	if (score.command >= score.prose + COMMAND_MARGIN)
 		return { kind: "command", line: trimmed, reason: "shell-shaped" };
@@ -544,6 +591,39 @@ function isSelfEvidentShell(trimmed: string, tokens: string[]) {
 	if (first === "sudo" || first === "command" || first === "exec") return true;
 	if (INLINE_OPERATOR.test(trimmed)) return true;
 	return tokens.some((token) => OPERATOR.test(token));
+}
+
+function isProseCollisionHead(head: string) {
+	return QUESTION_WORDS.has(head) || PROSE_COLLISION_HEADS.has(head);
+}
+
+function isResolvedLookupCommand(
+	head: string,
+	tokens: string[],
+	trimmed: string,
+) {
+	if (head === "who" && tokens.length === 3)
+		return (
+			normalize(tokens[1] ?? "") === "am" && normalize(tokens[2] ?? "") === "i"
+		);
+	if (head === "grep" && tokens.length === 3 && !trimmed.endsWith("?"))
+		return true;
+	return (
+		(head === "what" || head === "which") &&
+		tokens.length === 2 &&
+		!trimmed.endsWith("?")
+	);
+}
+
+function hasStrongShellOperand(tokens: string[]) {
+	return tokens.slice(1).some((raw) => {
+		if (isQuoted(raw)) return true;
+		if (FLAG.test(raw) || ENV_ASSIGN.test(raw) || OPERATOR.test(raw))
+			return true;
+		if (URL.test(raw) || HOST_PORT.test(raw)) return true;
+		if (PATHY.test(raw) || EXTENSION.test(raw)) return true;
+		return GLOB.test(raw) && !/^[A-Za-z']+\?$/.test(raw);
+	});
 }
 
 function scoreLine(trimmed: string, tokens: string[]) {

@@ -38,6 +38,10 @@ So `git status` costs zero tokens and zero added latency. A model is only
 consulted once the line has already been classified as a request. Tools
 that send every keystroke to an API cannot make that promise.
 
+Resolution is evidence, not a veto. A real command called `what` may exist,
+but `what does this repo do?` is still sentence-shaped and routes as a request;
+`what ./file.c` remains a native command. The same local rule handles other
+English collisions without requiring a prefix.
 
 INSTALL
 

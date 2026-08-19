@@ -24,6 +24,31 @@ function __dwiw_record_intent
     end
 end
 
+function __dwiw_should_route_resolved
+    set -l line $argv[1]
+    set -l first $argv[2]
+    switch $first
+        case at clear date diff file find free grep head history install join kill last less look make more open patch read say screen script set sleep sort split test time top touch type watch which who what why how where when yes
+        case '*'
+            return 1
+    end
+    set -l rest (string trim -l -- (string replace -- "$first" '' "$line"))
+    if test -z "$rest"
+        return 1
+    end
+    set -l second (string split -m1 ' ' -- $rest)[1]
+    if string match -qr -- '^(-|/|\./|\.\./|~|"|\')|\.' "$second"
+        return 1
+    end
+    if string match -qr -- '(^|[[:space:]])(-|/|\./|\.\./)|["\']' "$rest"
+        return 1
+    end
+    if test "$line" = 'who am i'
+        return 1
+    end
+    return 0
+end
+
 function __dwiw_on_enter
     set -l line (commandline)
     set -l trimmed (string trim -- "$line")
@@ -41,7 +66,7 @@ function __dwiw_on_enter
             commandline -f execute
             return
     end
-    if type -q -- "$first"
+    if type -q -- "$first"; and not __dwiw_should_route_resolved "$trimmed" "$first"
         commandline -f execute
         return
     end

@@ -4,7 +4,7 @@ import { CORPUS, RESOLVED } from "./corpus";
 
 const table = { resolves: (token: string) => RESOLVED.has(token) };
 
-const ACCURACY_THRESHOLD = 0.97;
+const ACCURACY_THRESHOLD = 0.99;
 
 type Bucket = { total: number; hit: number; soft: number; miss: number };
 
@@ -15,7 +15,6 @@ test("corpus has enough labeled lines", () => {
 test("router classifies the corpus above the accuracy threshold", () => {
 	const buckets = new Map<string, Bucket>();
 	const failures: string[] = [];
-	let hit = 0;
 	let soft = 0;
 
 	for (const entry of CORPUS) {
@@ -28,7 +27,6 @@ test("router classifies the corpus above the accuracy threshold", () => {
 		bucket.total++;
 		const actual = routeLine(entry.line, table);
 		if (actual.kind === entry.expected) {
-			hit++;
 			bucket.hit++;
 		} else {
 			const isSoft = actual.kind === "ambiguous";
@@ -45,7 +43,13 @@ test("router classifies the corpus above the accuracy threshold", () => {
 		buckets.set(entry.category, bucket);
 	}
 
-	const accuracy = hit / CORPUS.length;
+	const decisiveTotal = CORPUS.filter(
+		(entry) => entry.expected !== "ambiguous",
+	).length;
+	const decisiveHit = [...buckets.entries()]
+		.filter(([name]) => name !== "ambiguous")
+		.reduce((sum, [, bucket]) => sum + bucket.hit, 0);
+	const accuracy = decisiveHit / decisiveTotal;
 	const report = [...buckets.entries()]
 		.map(
 			([name, bucket]) =>
@@ -54,8 +58,38 @@ test("router classifies the corpus above the accuracy threshold", () => {
 		.join("\n");
 
 	console.log(
-		`${report}\noverall: ${hit}/${CORPUS.length} (${(accuracy * 100).toFixed(2)}%) soft=${soft}`,
+		`${report}\ndecisive: ${decisiveHit}/${decisiveTotal} (${(accuracy * 100).toFixed(2)}%) ambiguous=${CORPUS.length - decisiveTotal} soft=${soft}`,
 	);
 	if (accuracy < ACCURACY_THRESHOLD) console.log(failures.join("\n"));
 	expect(accuracy).toBeGreaterThanOrEqual(ACCURACY_THRESHOLD);
+});
+
+test("router corpus benchmark measures warmed classification speed", () => {
+	const warmupRounds = 10;
+	const measuredRounds = 100;
+	for (let round = 0; round < warmupRounds; round++) {
+		for (const entry of CORPUS) routeLine(entry.line, table);
+	}
+
+	const samples: number[] = [];
+	let classifications = 0;
+	for (let round = 0; round < measuredRounds; round++) {
+		const started = performance.now();
+		for (const entry of CORPUS) {
+			routeLine(entry.line, table);
+			classifications++;
+		}
+		samples.push(performance.now() - started);
+	}
+
+	samples.sort((left, right) => left - right);
+	const totalMs = samples.reduce((sum, sample) => sum + sample, 0);
+	const averageMicroseconds = (totalMs * 1000) / classifications;
+	const p50RoundMs = samples[Math.floor(samples.length * 0.5)] ?? 0;
+	const p95RoundMs = samples[Math.floor(samples.length * 0.95)] ?? 0;
+	console.log(
+		`router speed: ${classifications} classifications, ${averageMicroseconds.toFixed(3)} us/classification, round p50=${p50RoundMs.toFixed(3)} ms p95=${p95RoundMs.toFixed(3)} ms`,
+	);
+	expect(classifications).toBe(CORPUS.length * measuredRounds);
+	expect(totalMs).toBeGreaterThan(0);
 });

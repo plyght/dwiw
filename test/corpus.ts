@@ -118,6 +118,7 @@ export const RESOLVED = new Set([
 	"unzip",
 	"vim",
 	"watch",
+	"what",
 	"wc",
 	"wget",
 	"which",
@@ -1474,23 +1475,231 @@ const CORPUS_CASES: CorpusEntry[] = [
 		expected: "intent",
 		category: "overloaded-intent",
 	},
+	{
+		line: "what does this repo do?",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "what does this repo do",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "what changed since yesterday?",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "what ./build/app.o",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "what -s ./build/app.o",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "which file should i edit?",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "which tests are failing",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "which bun",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "which -a bun",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "find why the build is failing",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "find the code that handles routing",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "find . -name '*.ts'",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "find src -type f",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "make this test pass",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "make the linter work?",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "make build",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "make -j8 test",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "open the file where routing happens",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "open this repo and explain it",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "open ./README.txt",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "open -a Safari https://example.com",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "say what this function does",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "say whether this is safe",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "say 'build finished'",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "say -v Samantha hello",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "test whether login still works",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "test this on an empty directory",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "test -d src",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "test 4 -gt 2",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "time how long the router takes",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "time the slowest test for me",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "time bun run check",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "time -p bun test",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "watch what happens when the test runs",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "watch the logs and tell me why it crashes",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "watch -n 2 ps aux",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "watch --differences ls -l",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "head over to the config and fix it",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "head back through the history and find the regression",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "head -n 20 README.txt",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "head -c 100 package.json",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "last time this worked what changed?",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "last thing can you clean up the tests",
+		expected: "intent",
+		category: "resolved-head-intent",
+	},
+	{
+		line: "last -10",
+		expected: "command",
+		category: "resolved-head-command",
+	},
+	{
+		line: "last -n 3 reboot",
+		expected: "command",
+		category: "resolved-head-command",
+	},
 ];
 
-export const CORPUS: CorpusEntry[] = CORPUS_CASES.map((entry) => {
-	const first = entry.line
-		.trim()
-		.split(/\s+/, 1)[0]
-		?.toLowerCase()
-		.replace(/[^a-z0-9']+$/g, "")
-		.replace(/^[^a-z0-9']+/g, "")
-		.replace(/'/g, "");
-	if (!first || !RESOLVED.has(first)) return entry;
-	return {
-		...entry,
-		expected: "command",
-		category:
-			entry.category === "overloaded-intent"
-				? "resolved-command-priority"
-				: entry.category,
-	};
-});
+export const CORPUS: CorpusEntry[] = CORPUS_CASES;

@@ -80,7 +80,7 @@ We surveyed 8 existing implementations (butterfish, nl-sh, aichat, shell_gpt, op
 └──────────────────────────────────────────────────────────────┘
 ```
 
-**Why shell-native resolution + an overlay table:** the shell binding checks its own aliases, functions, and builtins before consulting the overlay. The overlay maintains an in-process `$PATH` table for external commands. Both checks are local shell operations or hash-set lookups — never the model.
+**Why shell-native resolution + an overlay table:** the shell binding checks its own aliases, functions, and builtins before consulting the overlay. Ordinary resolved commands execute immediately. Resolved words that commonly begin English requests are sent through the deterministic router, whose in-process `$PATH` table treats resolution as evidence rather than an unconditional verdict. None of these checks use a model.
 
 ---
 
@@ -91,14 +91,14 @@ Runs on every Enter, over the full line buffer. **No inference. No model. Hashse
 ### Signal pipeline (first decisive signal wins)
 1. **Pass-through guards** — empty line, or an interactive child process is running (vim/ssh/less) → forward untouched.
 2. **Explicit overrides** (optional, configurable, highest priority) — a dedicated key or configured cue forces command / intent / agent. For users who want determinism. Never *required*.
-3. **Capitalization prior** — first char uppercase **and** first token is **not** a known command → **intent.** *(butterfish's natural convention: prose is capitalized, commands aren't. Single-byte check.)*
-4. **Resolution fast path** — first token (lowercased) resolves as builtin/alias/function/`$PATH` binary → **command**, exec natively. Covers `ls -la`, `git status`, `z foo`, `codex build this`.
-5. **Keyword lists** (Warp-validated) — agent CLIs (`claude`, `codex`, `gemini`, `pi`, …) → **command** (so we never hijack them); known toolchain-verb collisions handled explicitly.
-6. **Word-list scoring** — for unresolved first tokens, count natural-language signals vs command syntax. Decides command vs intent and catches lowercase prose ("show me big files").
-7. **Default** — unresolved first token → intent.
+3. **Hard shell structure** — reserved syntax, assignments, explicit paths, flags, operators, redirections, URLs, and quoted operands → **command**.
+4. **Resolution fast path** — ordinary builtins, aliases, functions, and `$PATH` binaries → **command**, exec natively. Covers `ls -la`, `git status`, `z foo`, `codex build this`.
+5. **Collision dispatch** — resolved English words such as `what`, `find`, `make`, and `open` reach the local scorer instead of bypassing it.
+6. **Word-list scoring** — question grammar, pronouns, determiners, contractions, request verbs, and sentence shape can override mere resolution when hard command evidence is absent.
+7. **Resolved fallback** — remaining resolved lines → command; remaining unresolved lines → intent.
 
-### Resolved-command priority
-When the first token resolves, dwiw treats the line as a command. This favors native shell speed and preserves normal behavior for commands that accept free-form arguments. Use `!!` to force an intent when a command name begins the request.
+### Resolved-word collisions
+Resolution proves that a command exists, not that the full line was intended as its invocation. Dwiw therefore keeps ordinary resolved commands on the immediate shell path while locally scoring English-collision heads. `what does this repo do?` is an intent; `what ./file.c` is a command. Normal use requires no prefix.
 
 ### Design principles
 - **Capitalization is sufficient, not necessary.** Capitalize and just talk (the butterfish feel), *or* type lowercase prose and the scorer still routes it. Either works.
@@ -194,7 +194,7 @@ Every question below is **decided** — no ambiguity left. What stays genuinely 
 **Decided:**
 - **Command resolution.** Shell bindings check aliases, functions, builtins, reserved words, and commands using shell-native builtins on every Enter. The overlay builds its external-command table from `$PATH` at startup.
 - **Latency budget.** Hard target: **Enter→route decision < 1 ms** — imperceptible, far under the shell's own fork+exec. Build pure **Bun** first, profile against this budget, and drop the inner loop to **C via FFI only if the budget is missed.** A measured gate, not a guess.
-- **Routing misclassification.** Resolved first tokens run as commands; `!!` forces an intent and `::` forces a command when the default is wrong.
+- **Routing misclassification.** Hard shell structure and ordinary resolved commands remain native fast paths. Resolved English-collision heads are classified locally from full-line structure. Overrides remain emergency recovery controls, never required workflow.
 - **Context privacy.** Decided (§7): **redact + cap** before any shell context leaves the machine.
 - **Confirm / safety.** Decided (§5): proposals wait on the editable prompt by default; `destructiveGuard` and `confirmAll` force review when automatic execution is configured.
 - **Bun vs pi's npm/Node toolchain.** pi is consumed as prebuilt MIT packages (runs under Bun); we *build* only our own code with Bun.

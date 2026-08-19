@@ -43,11 +43,12 @@ for (const shell of shells) {
 			const autoExecuted = join(dir, "auto-executed");
 			const resolvedExecuted = join(dir, "resolved-executed");
 			const routed = join(dir, "routed");
+			const questionAsked = join(dir, "question-asked");
 			const mock = join(dir, "mock");
 			const integration = join(dir, `integration.${shell.name}`);
 			await Bun.write(
 				mock,
-				`#!/bin/sh\nline=\nfor arg do line=$arg; done\nif [ "$1" = route ]; then\ntouch '${routed}'\ncase "$line" in\ntouch*) printf 'command\\n%s' "$line" ;;\n*) printf 'intent\\n%s' "$line" ;;\nesac\nelif [ "$1" = ask ]; then\ntouch '${asked}'\ncase "$line" in\nauto*) printf 'RUN\\ntouch ${autoExecuted}' ;;\n*) printf 'EDIT\\ntouch ${executed}' ;;\nesac\nfi\n`,
+				`#!/bin/sh\nline=\nfor arg do line=$arg; done\nif [ "$1" = route ]; then\ntouch '${routed}'\ncase "$line" in\ntouch*) printf 'command\\n%s' "$line" ;;\n*) printf 'intent\\n%s' "$line" ;;\nesac\nelif [ "$1" = ask ]; then\ntouch '${asked}'\ncase "$line" in\nwhat*) touch '${questionAsked}'; printf 'DONE\\n' ;;\nauto*) printf 'RUN\\ntouch ${autoExecuted}' ;;\n*) printf 'EDIT\\ntouch ${executed}' ;;\nesac\nfi\n`,
 			);
 			await chmod(mock, 0o755);
 			await Bun.write(
@@ -104,6 +105,9 @@ for (const shell of shells) {
 				writeSync(master, "dwiwfunc\r");
 				await waitForFile(resolvedExecuted, 8000, () => output);
 				expect(await Bun.file(routed).exists()).toBe(false);
+				await Bun.sleep(100);
+				writeSync(master, "what does this repo do?\r");
+				await waitForFile(questionAsked, 8000, () => output);
 				await Bun.sleep(100);
 				writeSync(master, "show me the files\r");
 				await waitForFile(asked);

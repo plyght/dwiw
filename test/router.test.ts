@@ -63,6 +63,44 @@ describe("routeLine", () => {
 		});
 	});
 
+	test("routes sentence-shaped questions despite a resolved English head", () => {
+		const collisions = {
+			resolves: (token: string) => new Set(["what", "make", "find"]).has(token),
+		};
+		expect(routeLine("what does this repo do?", collisions)).toMatchObject({
+			kind: "intent",
+			reason: "resolved-prose",
+		});
+		expect(routeLine("what does this repo do", collisions)).toMatchObject({
+			kind: "intent",
+			reason: "resolved-prose",
+		});
+		expect(routeLine("make the linter work", collisions).kind).toBe("intent");
+		expect(routeLine("find out why the build broke", collisions).kind).toBe(
+			"intent",
+		);
+	});
+
+	test("keeps strong shell evidence ahead of resolved prose collisions", () => {
+		const collisions = {
+			resolves: (token: string) => new Set(["what", "make", "find"]).has(token),
+		};
+		expect(routeLine("what ./file.c", collisions).kind).toBe("command");
+		expect(routeLine("what -s file.c", collisions).kind).toBe("command");
+		expect(routeLine("make build", collisions).kind).toBe("command");
+		expect(routeLine("find . -name 'file?'", collisions).kind).toBe("command");
+		expect(
+			routeLine("grep the config", { resolves: (token) => token === "grep" })
+				.kind,
+		).toBe("command");
+		expect(routeLine("what does this repo do | cat", collisions)).toMatchObject(
+			{
+				kind: "command",
+				reason: "shell-syntax",
+			},
+		);
+	});
+
 	test("treats shell syntax as command even when unresolved", () => {
 		expect(routeLine("./script.sh --fast", table).kind).toBe("command");
 		expect(routeLine("NODE_ENV=prod bun run start", table).kind).toBe(
