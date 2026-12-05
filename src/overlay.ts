@@ -1,5 +1,5 @@
 import { closeSync, read, writeSync } from "node:fs";
-import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { createBrainClient } from "./brain-client";
@@ -208,10 +208,7 @@ export async function runOverlay() {
 
 	const table = await createResolutionTable();
 	const config = await loadConfig();
-	const brain = createBrainClient({
-		provider: config.provider,
-		model: config.model,
-	});
+	const brain = createBrainClient();
 	const plugins = await loadPlugins(config.plugins);
 	const history: string[] = [];
 	const conversation: { role: "user" | "assistant"; text: string }[] = [];
@@ -220,7 +217,10 @@ export async function runOverlay() {
 	let capturingOutput = false;
 
 	// The router and brain live here; the in-shell binding asks over the socket.
-	async function handleAsk(req: { line: string; cwd: string }, conn: IpcConn) {
+	async function handleAsk(
+		req: Extract<IpcRequest, { op: "ask" }>,
+		conn: IpcConn,
+	) {
 		const decision = routeLine(req.line, table, false);
 		const message = decision.kind === "intent" ? decision.line : req.line;
 		const context = await buildContext(
@@ -306,29 +306,36 @@ export async function runOverlay() {
 			conn.close();
 		}, ASK_TIMEOUT_MS);
 		try {
-			await brain.ask(request, async (event) => {
-				if (settled) return;
-				eventLog.push(event.type);
-				if (event.type === "text") {
-					chatText += event.text;
-					conn.send({ out: event.text });
-				}
-				if (event.type === "narration") {
-					const narration = event.text.trim();
-					if (narration) conn.send({ out: `${narration}\n` });
-				}
-				if (event.type === "activity") {
-					conn.send({ out: `${formatActivity(event)}\n` });
-				}
-				if (event.type === "proposal") {
-					rawProposal = event.command;
-					why = event.explanation;
-				}
-				if (event.type === "error") {
-					failed = true;
-					conn.send({ out: `${formatError(event.message)}\n` });
-				}
-			});
+			const { provider, model, speed, modelCatalog } = await loadConfig();
+			const apiKey =
+				req.apiAuth?.provider === provider ? req.apiAuth.apiKey : undefined;
+			await brain.ask(
+				request,
+				async (event) => {
+					if (settled) return;
+					eventLog.push(event.type);
+					if (event.type === "text") {
+						chatText += event.text;
+						conn.send({ out: event.text });
+					}
+					if (event.type === "narration") {
+						const narration = event.text.trim();
+						if (narration) conn.send({ out: `${narration}\n` });
+					}
+					if (event.type === "activity") {
+						conn.send({ out: `${formatActivity(event)}\n` });
+					}
+					if (event.type === "proposal") {
+						rawProposal = event.command;
+						why = event.explanation;
+					}
+					if (event.type === "error") {
+						failed = true;
+						conn.send({ out: `${formatError(event.message)}\n` });
+					}
+				},
+				{ provider, model, speed, modelCatalog, apiKey },
+			);
 			if (rawProposal) proposal = await applyPostProcess(rawProposal, plugins);
 			finalize();
 		} catch (error) {
@@ -360,6 +367,7 @@ export async function runOverlay() {
 			return;
 		}
 	});
+	await chmod(sockPath, 0o600);
 
 	const { master, slave } = openPty(
 		process.stdout.rows ?? 24,

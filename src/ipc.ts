@@ -2,7 +2,12 @@ import type { Socket } from "bun";
 
 export type IpcRequest =
 	| { op: "route"; line: string }
-	| { op: "ask"; line: string; cwd: string };
+	| {
+			op: "ask";
+			line: string;
+			cwd: string;
+			apiAuth?: { provider: string; apiKey: string };
+	  };
 
 export type RouteReply = {
 	kind: "command" | "intent" | "ambiguous" | "passthrough";

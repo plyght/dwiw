@@ -106,6 +106,11 @@ once after upgrading. Setup asks how proposals should behave and which model
 provider to use. Run `dwiw setup` whenever you want to change those choices.
 Your current choices are selected when you run it again. Then just type.
 
+Run `dwiw model` to choose a model from your connected providers. It uses
+your saved Codex login, OPENAI_API_KEY, or ANTHROPIC_API_KEY. Type to filter
+models. Supported OpenAI models also offer Fast or Ultrafast. Selections
+are saved and used on the next request. Faster tiers can use more credits.
+
 First-run setup is skipped when stdin is not an interactive terminal, so
 scripts do not get stuck waiting for answers. `dwiw setup` requires an
 interactive terminal and exits with an explanation otherwise.
@@ -202,13 +207,16 @@ overlay even on a terminal.
 
 PROVIDERS
 
-Two ways to give dwiw a model. Either is enough.
+Connect any of these providers to give dwiw a model.
 
 OpenAI Codex, over OAuth:
 
     dwiw login
 
 Credentials are stored locally. `dwiw logout` removes them.
+
+OpenAI API, with OPENAI_API_KEY in your environment. Run `dwiw model` and
+choose OpenAI API.
 
 Anthropic, over an API key:
 
@@ -218,8 +226,9 @@ If neither is configured, routing still works -- the local router does not
 need a model -- but requests print an error and return to an empty prompt.
 
 When no provider is pinned in config, dwiw picks one: Codex if you are
-signed in (default model gpt-5.6-luna), otherwise Anthropic if a key is
-present (default model claude-haiku-4-5).
+signed in (default model gpt-5.6-luna), then Anthropic if its key is set
+(default model claude-haiku-4-5), then OpenAI API if its key is set
+(default model gpt-5.6-luna).
 
 For an AI request, dwiw sends the provider your cwd, up to 20 recent routed
 lines, the most recent command output, recalled memory, and exactly one recent
@@ -235,6 +244,7 @@ COMMANDS
 
     dwiw            start the shell overlay
     dwiw setup      configure proposal behavior and model provider
+    dwiw model      choose a model and speed for your connected providers
     dwiw login      sign in to OpenAI Codex (OAuth)
     dwiw logout     remove saved Codex credentials
     dwiw --help     print this list
@@ -258,6 +268,7 @@ Every field, with its default:
       "confirmAll": false,
       "provider": "",
       "model": "",
+      "speed": "standard",
       "plugins": [],
       "onboardingComplete": false
     }
@@ -269,10 +280,12 @@ Every field, with its default:
                       redirects into /dev/) and leaves it editable.
     confirmAll        true warns on every proposed command, destructive or
                       not, and leaves it editable.
-    provider          "openai-codex" or "anthropic". Empty means choose
+    provider          "openai-codex", "openai", or "anthropic". Empty means choose
                       automatically.
     model             model id for that provider. Empty means use the
                       provider default.
+    speed             "standard", "fast", or "ultrafast". Faster speeds
+                      depend on the OpenAI model and account.
     plugins           absolute paths to plugin modules.
     onboardingComplete
                       records that first-run setup finished. Use `dwiw setup`

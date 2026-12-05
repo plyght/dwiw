@@ -2,12 +2,14 @@ import type {
 	Api,
 	Context,
 	Model,
+	SimpleStreamOptions,
 	ToolCall,
 	ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import { completeSimple, getModel } from "@earendil-works/pi-ai/compat";
 import { type AgentToolExecution, createAgentTools } from "./agent-tools";
 import { getCodexToken } from "./auth";
+import type { ModelSettings } from "./config";
 import { createHistoryTools } from "./history-tools";
 import type { BrainEvent, BrainRequest, ToolActivityAction } from "./protocol";
 import {
@@ -23,12 +25,16 @@ export type Brain = {
 	ask: (
 		request: BrainRequest,
 		emit: (event: BrainEvent) => void,
+		settings?: BrainModelSettings,
 	) => Promise<void>;
 };
 
-export type BrainOptions = {
-	provider?: string;
+export type BrainModelSettings = Partial<Omit<ModelSettings, "model">> & {
 	model?: Model<Api> | string;
+	apiKey?: string;
+};
+
+export type BrainOptions = BrainModelSettings & {
 	complete?: typeof completeSimple;
 	getToken?: typeof getCodexToken;
 	createTools?: typeof createAgentTools;
@@ -64,12 +70,12 @@ export function createBrain(options: BrainOptions = {}): Brain {
 		return lazy;
 	};
 	return {
-		async ask(request, emit) {
+		async ask(request, emit, settings) {
 			const journal = journalFor(request.context.cwd);
 			const toolActions: SessionToolAction[] = [];
 			const response = await proposeResponse(
 				request,
-				options,
+				{ ...options, ...settings },
 				emit,
 				journal,
 				toolActions,
@@ -120,14 +126,37 @@ async function proposeResponse(
 				"no model configured — set provider and model in ~/.dwiw/config.json",
 		};
 	}
-	const streamOptions: {
-		maxTokens: number;
-		apiKey?: string;
-		reasoning: "minimal" | "low" | "medium" | "high" | "xhigh";
-	} = {
+	const streamOptions: SimpleStreamOptions = {
 		maxTokens: 800,
 		reasoning: "minimal",
+		apiKey: options.apiKey,
 	};
+	const codex = model.api === "openai-codex-responses";
+	const openai = model.api === "openai-responses";
+	const serviceTier =
+		options.speed === "ultrafast"
+			? "ultrafast"
+			: options.speed === "fast"
+				? codex
+					? "priority"
+					: "fast"
+				: openai
+					? "default"
+					: undefined;
+	if ((codex || openai) && serviceTier) {
+		streamOptions.onPayload = (payload) =>
+			payload && typeof payload === "object"
+				? { ...payload, service_tier: serviceTier }
+				: undefined;
+	}
+	if (codex) {
+		const routingHint = `model=${model.id}`;
+		streamOptions.headers = {
+			"x-codex-routing-hint": serviceTier
+				? `${routingHint};tier=${serviceTier}`
+				: routingHint,
+		};
+	}
 	if (options.provider === "openai-codex") {
 		let token: string | null = null;
 		try {
@@ -170,6 +199,16 @@ async function proposeResponse(
 				context,
 				streamOptions,
 			);
+			if (
+				response.stopReason === "error" ||
+				response.stopReason === "aborted"
+			) {
+				return {
+					kind: "error",
+					message:
+						response.errorMessage || "model request ended before responding",
+				};
+			}
 			const calls = response.content.filter(
 				(item): item is ToolCall => item.type === "toolCall",
 			);
@@ -303,19 +342,46 @@ function formatConversation(
 		.join("\n");
 }
 
-function resolveModel(options: BrainOptions) {
+function resolveModel(options: BrainOptions): Model<Api> | undefined {
 	if (typeof options.model !== "string") return options.model;
 	if (!options.model || !options.provider) return undefined;
-	try {
-		return (
-			(getModel(
-				options.provider as never,
-				options.model as never,
-			) as Model<Api>) ?? undefined
-		);
-	} catch {
+	const known = getModel(options.provider as never, options.model as never) as
+		| Model<Api>
+		| undefined;
+	if (known) return known;
+	const model = options.modelCatalog;
+	if (model?.id !== options.model || model.provider !== options.provider)
 		return undefined;
-	}
+	const fallbackModels = {
+		"openai-codex": getModel("openai-codex", "gpt-5.6-luna"),
+		openai: getModel("openai", "gpt-5.6-luna"),
+		anthropic: getModel("anthropic", "claude-haiku-4-5"),
+	};
+	const fallback = fallbackModels[model.provider];
+	if (!fallback) return undefined;
+	const leastReasoning = [
+		"minimal",
+		"low",
+		"medium",
+		"high",
+		"xhigh",
+		"max",
+	].find((level) => model.supportedReasoning?.includes(level));
+	return {
+		...fallback,
+		id: model.id,
+		name: model.name,
+		contextWindow: model.contextWindow ?? fallback.contextWindow,
+		maxTokens: model.maxTokens ?? fallback.maxTokens,
+		input: model.input ?? fallback.input,
+		reasoning: model.supportedReasoning
+			? Boolean(leastReasoning)
+			: fallback.reasoning,
+		thinkingLevelMap: leastReasoning
+			? { minimal: leastReasoning }
+			: fallback.thinkingLevelMap,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	};
 }
 
 export function parseBrainResponse(text: string): ProposeResult | undefined {

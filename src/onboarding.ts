@@ -1,4 +1,5 @@
 import { isLoggedIn } from "./auth";
+import type { ModelProvider } from "./model-catalog";
 import {
 	createUi,
 	detectCapabilities,
@@ -10,12 +11,13 @@ import {
 export type ProviderSetupIntent =
 	| "saved-codex"
 	| "anthropic-env"
+	| "openai-env"
 	| "codex-login"
 	| "later";
 
 export type OnboardingResult = {
 	autoRun: boolean;
-	provider: "openai-codex" | "anthropic" | null;
+	provider: ModelProvider | null;
 	providerSetup: ProviderSetupIntent;
 };
 
@@ -37,6 +39,7 @@ export type OnboardingOutput = {
 export type OnboardingDependencies = {
 	detectSavedCodexLogin: () => boolean | Promise<boolean>;
 	detectAnthropicKey: () => boolean | Promise<boolean>;
+	detectOpenAIKey: () => boolean | Promise<boolean>;
 };
 
 export type OnboardingOptions = {
@@ -81,6 +84,7 @@ function providerFor(
 	intent: ProviderSetupIntent,
 ): OnboardingResult["provider"] {
 	if (intent === "anthropic-env") return "anthropic";
+	if (intent === "openai-env") return "openai";
 	if (intent === "later") return null;
 	return "openai-codex";
 }
@@ -243,10 +247,14 @@ export async function runOnboarding(
 		detectAnthropicKey:
 			options.dependencies?.detectAnthropicKey ??
 			(() => Boolean((options.env ?? process.env).ANTHROPIC_API_KEY)),
+		detectOpenAIKey:
+			options.dependencies?.detectOpenAIKey ??
+			(() => Boolean((options.env ?? process.env).OPENAI_API_KEY)),
 	};
-	const [savedCodex, anthropicKey] = await Promise.all([
+	const [savedCodex, anthropicKey, openaiKey] = await Promise.all([
 		dependencies.detectSavedCodexLogin(),
 		dependencies.detectAnthropicKey(),
+		dependencies.detectOpenAIKey(),
 	]);
 	const behavior: Screen<boolean> = {
 		step: 1,
@@ -283,11 +291,19 @@ export async function runOnboarding(
 			recommended: !savedCodex,
 		});
 	}
+	if (openaiKey) {
+		providers.push({
+			label: "Use OpenAI API key",
+			detail: "Use the key already available in this shell.",
+			value: "openai-env",
+			recommended: !savedCodex && !anthropicKey,
+		});
+	}
 	providers.push({
 		label: "Sign in to Codex",
 		detail: "Connect your OpenAI account in the browser.",
 		value: "codex-login",
-		recommended: !savedCodex && !anthropicKey,
+		recommended: !savedCodex && !anthropicKey && !openaiKey,
 	});
 	providers.push({
 		label: "Do this later",
@@ -322,13 +338,15 @@ export async function runOnboarding(
 			options.initialProviderSetup ??
 			(options.initialProvider === "anthropic"
 				? "anthropic-env"
-				: options.initialProvider === "openai-codex"
-					? savedCodex
-						? "saved-codex"
-						: "codex-login"
-					: options.initialProvider === null
-						? "later"
-						: undefined);
+				: options.initialProvider === "openai"
+					? "openai-env"
+					: options.initialProvider === "openai-codex"
+						? savedCodex
+							? "saved-codex"
+							: "codex-login"
+						: options.initialProvider === null
+							? "later"
+							: undefined);
 		const providerIndex =
 			initialProviderSetup === undefined
 				? 0

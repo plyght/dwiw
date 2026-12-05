@@ -1,4 +1,4 @@
-import { createBrain } from "./brain";
+import { type BrainModelSettings, createBrain } from "./brain";
 import type { BrainRequest } from "./protocol";
 
 const brain = createBrain({
@@ -14,12 +14,13 @@ const inflight = new Set<Promise<void>>();
 
 for await (const line of console) {
 	if (!line.trim()) continue;
-	const { id, request } = JSON.parse(line) as {
+	const { id, request, settings } = JSON.parse(line) as {
 		id: number;
 		request: BrainRequest;
+		settings?: BrainModelSettings;
 	};
 	const pending = brain
-		.ask(request, (event) => send(id, event))
+		.ask(request, (event) => send(id, event), settings)
 		.catch((error) => {
 			send(id, {
 				type: "error",

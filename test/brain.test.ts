@@ -159,6 +159,76 @@ test("says so plainly when the configured model is unknown", async () => {
 	expectFailure(events, "gpt-9.9-imaginary");
 });
 
+test("applies the model and speed selected for each request", async () => {
+	const calls: Array<{ id: string; payload: unknown; hint: unknown }> = [];
+	const brain = createBrain({
+		getToken: async () => "test-token",
+		complete: async (model, _context, options) => {
+			calls.push({
+				id: model.id,
+				payload: await options?.onPayload?.({ model: model.id }, model),
+				hint: options?.headers?.["x-codex-routing-hint"],
+			});
+			return assistant([{ type: "text", text: "CHAT: done" }]);
+		},
+	});
+	const provider = "openai-codex";
+	const latest = "gpt-6.2-sol";
+	await brain.ask(request, () => {}, {
+		provider,
+		model: "gpt-5.6-luna",
+		speed: "standard",
+	});
+	const modelCatalog: NonNullable<BrainOptions["modelCatalog"]> = {
+		provider,
+		id: latest,
+		name: "GPT-6.2 Sol",
+		speeds: ["standard", "fast", "ultrafast"],
+		supportedReasoning: ["low", "medium", "high"],
+	};
+	for (const speed of ["fast", "ultrafast"] as const) {
+		await brain.ask(request, () => {}, {
+			provider,
+			model: latest,
+			speed,
+			modelCatalog,
+		});
+	}
+	await brain.ask(request, () => {}, {
+		provider: "openai",
+		model: "gpt-5.6-luna",
+		speed: "fast",
+	});
+	await brain.ask(request, () => {}, {
+		provider: "anthropic",
+		model: "claude-haiku-4-5",
+		speed: "fast",
+	});
+	expect(calls).toEqual([
+		{
+			id: "gpt-5.6-luna",
+			payload: undefined,
+			hint: "model=gpt-5.6-luna",
+		},
+		{
+			id: latest,
+			payload: { model: latest, service_tier: "priority" },
+			hint: `model=${latest};tier=priority`,
+		},
+		{
+			id: latest,
+			payload: { model: latest, service_tier: "ultrafast" },
+			hint: `model=${latest};tier=ultrafast`,
+		},
+		{
+			id: "gpt-5.6-luna",
+			payload: { model: "gpt-5.6-luna", service_tier: "fast" },
+			hint: undefined,
+		},
+		{ id: "claude-haiku-4-5", payload: undefined, hint: undefined },
+	]);
+});
+
 test("fails visibly when nothing is configured", async () => {
 	const events = await collect(createBrain({}));
 	expectFailure(events, "no model configured");

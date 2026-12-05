@@ -1,9 +1,11 @@
+import type { BrainModelSettings } from "./brain";
 import type { BrainEvent, BrainRequest } from "./protocol";
 
 export type Brain = {
 	ask: (
 		request: BrainRequest,
 		emit: (event: BrainEvent) => void,
+		settings?: BrainModelSettings,
 	) => Promise<void>;
 	close: () => void;
 };
@@ -72,11 +74,11 @@ export function createBrainClient(options: BrainClientOptions = {}): Brain {
 	}
 
 	return {
-		ask(request, emit) {
+		ask(request, emit, settings) {
 			const id = nextId++;
 			return new Promise<void>((resolve) => {
 				pending.set(id, { emit, resolve });
-				child.stdin.write(`${JSON.stringify({ id, request })}\n`);
+				child.stdin.write(`${JSON.stringify({ id, request, settings })}\n`);
 				child.stdin.flush();
 			});
 		},

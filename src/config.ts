@@ -8,14 +8,25 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isLoggedIn } from "./auth";
+import {
+	type CatalogModel,
+	type ModelProvider,
+	type ModelSpeed,
+	normalizeModelSpeed,
+} from "./model-catalog";
 
-export type DwiwConfig = {
+export type ModelSettings = {
+	provider: string;
+	model: string;
+	speed: ModelSpeed;
+	modelCatalog?: CatalogModel & { provider: ModelProvider };
+};
+
+export type DwiwConfig = ModelSettings & {
 	onboardingComplete: boolean;
 	autoRun: boolean;
 	destructiveGuard: boolean;
 	confirmAll: boolean;
-	provider: string;
-	model: string;
 	plugins: string[];
 };
 
@@ -60,6 +71,7 @@ export async function loadConfig(
 		confirmAll: false,
 		provider: Bun.env.DWIW_PROVIDER ?? "",
 		model: Bun.env.DWIW_MODEL ?? "",
+		speed: "standard",
 		plugins: (Bun.env.DWIW_PLUGINS ?? "").split(":").filter(Boolean),
 	};
 	let config = defaults;
@@ -77,10 +89,14 @@ export async function loadConfig(
 			config.model ||= CODEX_MODEL;
 		} else if (Bun.env.ANTHROPIC_API_KEY) {
 			config.provider = "anthropic";
+		} else if (Bun.env.OPENAI_API_KEY) {
+			config.provider = "openai";
 		}
 	}
 	if (config.provider === "openai-codex") config.model ||= CODEX_MODEL;
 	if (config.provider === "anthropic") config.model ||= ANTHROPIC_MODEL;
+	if (config.provider === "openai") config.model ||= CODEX_MODEL;
+	config.speed = normalizeModelSpeed(config.speed);
 	return config;
 }
 

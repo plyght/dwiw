@@ -19,6 +19,35 @@ if (command === "setup") {
 	const completed = await runSetup(true);
 	process.exit(completed ? 0 : 1);
 }
+if (command === "model" || command === "models") {
+	if (!process.stdin.isTTY || !process.stdout.isTTY) {
+		console.error("dwiw model needs an interactive terminal.");
+		process.exit(1);
+	}
+	const [{ loadConfig, saveConfig }, { runModelPicker }] = await Promise.all([
+		import("./config"),
+		import("./model-picker"),
+	]);
+	try {
+		const selection = await runModelPicker(await loadConfig());
+		if (selection) {
+			const { provider, model, speed, catalogModel } = selection;
+			await saveConfig({
+				provider,
+				model,
+				speed,
+				modelCatalog: { ...catalogModel, provider },
+			});
+			console.log(`dwiw: using ${model} (${provider}, ${speed})`);
+		}
+	} catch (error) {
+		console.error(
+			`dwiw: model selection failed (${error instanceof Error ? error.message : String(error)})`,
+		);
+		process.exitCode = 1;
+	}
+	process.exit(process.exitCode ?? 0);
+}
 if (command === "route" || command === "ask") {
 	await runClient(command);
 	process.exit(0);
@@ -34,6 +63,7 @@ if (command === "--help" || command === "-h") {
 			"dwiw — talk to your shell",
 			"  dwiw          start the shell overlay",
 			"  dwiw setup    configure proposal behavior and model provider",
+			"  dwiw model    choose a model and speed for your connected providers",
 			"  dwiw login    sign in to OpenAI Codex (OAuth)",
 			"  dwiw logout   remove saved Codex credentials",
 			"  dwiw version  print the installed version",
@@ -70,7 +100,9 @@ async function runSetup(explicit: boolean) {
 		const result = await runOnboarding({
 			initialAutoRun: config.autoRun,
 			initialProvider:
-				config.provider === "openai-codex" || config.provider === "anthropic"
+				config.provider === "openai-codex" ||
+				config.provider === "anthropic" ||
+				config.provider === "openai"
 					? config.provider
 					: null,
 			onComplete: async (selection) => {
@@ -85,6 +117,8 @@ async function runSetup(explicit: boolean) {
 					autoRun: selection.autoRun,
 					provider: selection.provider ?? "",
 					model: selection.provider === config.provider ? config.model : "",
+					speed:
+						selection.provider === config.provider ? config.speed : "standard",
 					onboardingComplete: true,
 				});
 			},
@@ -137,17 +171,34 @@ async function runClient(op: "route" | "ask") {
 			});
 			spinner.start();
 			try {
-				await ipcRequest(sock, { op: "ask", line, cwd }, (message) => {
-					if ("out" in message) {
-						spinner.stop();
-						process.stderr.write(message.out);
-					}
-					if ("result" in message) {
-						spinner.stop();
-						action = message.result.action;
-						cmd = message.result.command ?? "";
-					}
-				});
+				const { loadConfig } = await import("./config");
+				const { provider } = await loadConfig();
+				const apiKey =
+					provider === "openai"
+						? Bun.env.OPENAI_API_KEY
+						: provider === "anthropic"
+							? Bun.env.ANTHROPIC_API_KEY
+							: undefined;
+				await ipcRequest(
+					sock,
+					{
+						op: "ask",
+						line,
+						cwd,
+						apiAuth: apiKey ? { provider, apiKey } : undefined,
+					},
+					(message) => {
+						if ("out" in message) {
+							spinner.stop();
+							process.stderr.write(message.out);
+						}
+						if ("result" in message) {
+							spinner.stop();
+							action = message.result.action;
+							cmd = message.result.command ?? "";
+						}
+					},
+				);
 			} finally {
 				spinner.stop();
 			}
