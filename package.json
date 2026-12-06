@@ -1,6 +1,6 @@
 {
 	"name": "dwiw",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"description": "Shell-agnostic DWIW overlay with deterministic routing and a pi-composed brain adapter.",
 	"license": "MIT",
 	"type": "module",
